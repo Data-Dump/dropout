@@ -804,7 +804,7 @@ export async function PATCH(req: NextRequest) {
         await supabaseAdmin
           .from("payments")
           .update({
-            status: canonicalPaymentStatus.toLowerCase(),
+            status: canonicalPaymentStatus,
             settled_at: canonicalPaymentStatus === "PAID" ? new Date().toISOString() : null,
             updated_at: new Date().toISOString(),
           })

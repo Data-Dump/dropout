@@ -166,7 +166,7 @@ export async function GET(req: NextRequest) {
 
       // Check recent payments by matching notes.orderId
       try {
-        const recentPayments = await razorpay.payments.all({ count: 25 });
+        const recentPayments = await razorpay.payments.all({ count: 100 });
         const matched = (recentPayments?.items || []).find((p: { notes?: Record<string, string>; status: string; id: string; order_id: string; amount: number | string }) => {
           const noteOrdId = p.notes?.orderId;
           const isMatch = noteOrdId && (

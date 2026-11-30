@@ -323,6 +323,14 @@ export function MenuManagementView() {
     const isComboMeal = formIsCombo || formComboIncludes.length > 0;
     const finalDescription = formDescription.trim() || (formComboIncludes.length > 0 ? formComboIncludes.join(" + ") : "");
 
+    let finalImageUrl = formImageUrl.trim();
+    if (finalImageUrl && !finalImageUrl.startsWith("/") && !finalImageUrl.startsWith("http://") && !finalImageUrl.startsWith("https://")) {
+      finalImageUrl = "/" + finalImageUrl;
+    }
+    if (!finalImageUrl) {
+      finalImageUrl = "/logo.png";
+    }
+
     setIsSaving(true);
     try {
       if (editingItem) {
@@ -335,7 +343,7 @@ export function MenuManagementView() {
           categoryId: formCategory,
           categoryName,
           dietType: formDiet,
-          imageUrl: formImageUrl,
+          imageUrl: finalImageUrl,
           portionSize: formPortion.trim() || undefined,
           preparationTimeMinutes: Number(formPrepTime) || 15,
           isAvailable: formIsAvailable,
@@ -357,7 +365,7 @@ export function MenuManagementView() {
           categoryId: formCategory,
           categoryName,
           dietType: formDiet,
-          imageUrl: formImageUrl,
+          imageUrl: finalImageUrl,
           portionSize: formPortion.trim() || undefined,
           preparationTimeMinutes: Number(formPrepTime) || 15,
           isAvailable: formIsAvailable,
@@ -950,14 +958,26 @@ export function MenuManagementView() {
 
               <div className="flex gap-2">
                 <input
-                  type="url"
-                  placeholder="https://... or choose from quick presets"
+                  type="text"
+                  placeholder="e.g. /images/menu/aloo-burger.jpg or https://..."
                   value={formImageUrl}
                   onChange={(e) => setFormImageUrl(e.target.value)}
-                  className="flex-1 rounded-xl border border-input bg-background p-2.5 text-xs focus:ring-2 focus:ring-primary"
+                  className="flex-1 rounded-xl border border-input bg-background p-2.5 text-xs focus:ring-2 focus:ring-primary font-mono"
                 />
                 <div className="relative h-10 w-10 rounded-lg overflow-hidden border border-border shrink-0 bg-muted">
-                  <Image src={formImageUrl} alt="preview" fill className="object-cover" />
+                  <Image
+                    src={
+                      formImageUrl?.startsWith("/") || formImageUrl?.startsWith("http")
+                        ? formImageUrl
+                        : formImageUrl
+                        ? `/${formImageUrl}`
+                        : "/logo.png"
+                    }
+                    alt="preview"
+                    fill
+                    className="object-cover"
+                    unoptimized={formImageUrl?.startsWith("http")}
+                  />
                 </div>
               </div>
 

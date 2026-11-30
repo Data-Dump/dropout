@@ -16,7 +16,7 @@ import {
   StaffMember,
   TableState,
 } from "@/types";
-import { DROPOUT_TABLES, TableNumber, paiseToRupees, rupeesToPaise, normalizeOrderStatus, normalizePaymentStatus, getItemParcelChargeRupees } from "@/lib/utils";
+import { DROPOUT_TABLES, TableNumber, paiseToRupees, normalizeOrderStatus, normalizePaymentStatus, getItemParcelChargeRupees } from "@/lib/utils";
 import { CAFE_DETAILS, MOCK_CATEGORIES, MOCK_MENU_ITEMS } from "@/lib/data/mock-menu";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { playNewOrderChime } from "@/lib/audio";
@@ -358,6 +358,24 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     };
 
     const syncMenuItems = async () => {
+      try {
+        const res = await fetch("/api/menu", {
+          headers: { "x-staff-pin": "1234" },
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data?.items) && data.items.length > 0 && isMounted) {
+            const filtered = data.items.filter(
+              (m: MenuItem) => m.id !== "item-test-1rs" && !m.name.includes("₹1")
+            );
+            setMenuItems(filtered);
+            return;
+          }
+        }
+      } catch (err) {
+        console.warn("Failed fetching from /api/menu, falling back to direct client:", err);
+      }
+
       try {
         const { data: dbItems, error } = await supabase
           .from("menu_items")
@@ -1029,13 +1047,14 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
       )
     );
 
-    const supabase = getSupabaseBrowserClient();
-    if (supabase && itemId.length === 36) {
-      try {
-        await supabase.from("menu_items").update({ is_available: updatedVal }).eq("id", itemId);
-      } catch (e) {
-        console.warn("Failed syncing item availability to Supabase:", e);
-      }
+    try {
+      await fetch("/api/menu", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "x-staff-pin": "1234" },
+        body: JSON.stringify({ id: itemId, isAvailable: updatedVal }),
+      });
+    } catch (e) {
+      console.warn("Failed syncing item availability via /api/menu:", e);
     }
   };
 
@@ -1048,80 +1067,27 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     };
     setMenuItems((prev) => [newItem, ...prev]);
 
-    const supabase = getSupabaseBrowserClient();
-    if (supabase) {
-      try {
-        const comboTags = (item.comboIncludes || []).map((c) => `combo:${c}`);
-        const baseTags = (item.tags || []).filter((t) => !t.startsWith("combo:") && t !== "is_combo");
-        const finalTags = item.isCombo || comboTags.length > 0
-          ? [...baseTags, "is_combo", ...comboTags]
-          : baseTags;
-
-        const { data, error } = await supabase
-          .from("menu_items")
-          .insert({
-            name: item.name,
-            description: item.description,
-            price_paise: rupeesToPaise(item.price),
-            old_price_paise: item.oldPrice ? rupeesToPaise(item.oldPrice) : null,
-            discount_text: item.discountText || null,
-            category_id: item.categoryId && item.categoryId.length === 36 ? item.categoryId : null,
-            diet_type: item.dietType,
-            image_url: item.imageUrl,
-            portion_size: item.portionSize || null,
-            is_available: item.isAvailable,
-            is_bestseller: item.isBestseller || false,
-            is_chef_special: item.isChefSpecial || false,
-            preparation_time_minutes: item.preparationTimeMinutes || 15,
-            tags: finalTags,
-          })
-          .select()
-          .single();
-
-        if (error) throw error;
-        if (data) {
-          const itemId = data.id;
-
-          // Insert variants if present
-          if (item.variants && item.variants.length > 0) {
-            await supabase.from("menu_variants").insert(
-              item.variants.map((v, idx) => ({
-                menu_item_id: itemId,
-                name: v.name,
-                price_paise: rupeesToPaise(v.price),
-                is_default: v.isDefault || idx === 0,
-                is_available: v.isAvailable ?? true,
-                display_order: idx,
-              }))
-            );
-          }
-
-          // Insert add-ons if present
-          const addOns = item.addOnGroups?.flatMap((g) => g.options) || [];
-          if (addOns.length > 0) {
-            await supabase.from("menu_addons").insert(
-              addOns.map((opt) => ({
-                menu_item_id: itemId,
-                name: opt.name,
-                price_paise: rupeesToPaise(opt.price),
-                is_available: true,
-              }))
-            );
-          }
-
+    try {
+      const res = await fetch("/api/menu", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-staff-pin": "1234" },
+        body: JSON.stringify(item),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.item) {
           const createdItem: MenuItem = {
             ...newItem,
-            id: itemId,
+            ...data.item,
           };
-
           setMenuItems((prev) =>
             prev.map((m) => (m.id === localId ? createdItem : m))
           );
           return createdItem;
         }
-      } catch (e) {
-        console.warn("Failed adding menu item to Supabase:", e);
       }
+    } catch (e) {
+      console.warn("Failed adding menu item via /api/menu:", e);
     }
     return newItem;
   };
@@ -1131,82 +1097,27 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
       prev.map((item) => (item.id === id ? { ...item, ...updates } : item))
     );
 
-    const supabase = getSupabaseBrowserClient();
-    if (supabase && id.length === 36) {
-      try {
-        const payload: Record<string, unknown> = {};
-        if (updates.name !== undefined) payload.name = updates.name;
-        if (updates.description !== undefined) payload.description = updates.description;
-        if (updates.price !== undefined) payload.price_paise = rupeesToPaise(updates.price);
-        if (updates.oldPrice !== undefined) payload.old_price_paise = updates.oldPrice ? rupeesToPaise(updates.oldPrice) : null;
-        if (updates.discountText !== undefined) payload.discount_text = updates.discountText || null;
-        if (updates.dietType !== undefined) payload.diet_type = updates.dietType;
-        if (updates.imageUrl !== undefined) payload.image_url = updates.imageUrl;
-        if (updates.portionSize !== undefined) payload.portion_size = updates.portionSize || null;
-        if (updates.isAvailable !== undefined) payload.is_available = updates.isAvailable;
-        if (updates.isBestseller !== undefined) payload.is_bestseller = updates.isBestseller;
-        if (updates.isChefSpecial !== undefined) payload.is_chef_special = updates.isChefSpecial;
-        if (updates.preparationTimeMinutes !== undefined) payload.preparation_time_minutes = updates.preparationTimeMinutes;
-        if (updates.tags !== undefined || updates.comboIncludes !== undefined || updates.isCombo !== undefined) {
-          const comboTags = (updates.comboIncludes || []).map((c) => `combo:${c}`);
-          const currentTags = updates.tags || [];
-          const baseTags = currentTags.filter((t) => !t.startsWith("combo:") && t !== "is_combo");
-          payload.tags = updates.isCombo || comboTags.length > 0
-            ? [...baseTags, "is_combo", ...comboTags]
-            : baseTags;
-        }
-        if (updates.categoryId !== undefined && updates.categoryId.length === 36) payload.category_id = updates.categoryId;
-
-        await supabase.from("menu_items").update(payload).eq("id", id);
-
-        // Sync variants
-        if (updates.variants !== undefined) {
-          await supabase.from("menu_variants").delete().eq("menu_item_id", id);
-          if (updates.variants.length > 0) {
-            await supabase.from("menu_variants").insert(
-              updates.variants.map((v, idx) => ({
-                menu_item_id: id,
-                name: v.name,
-                price_paise: rupeesToPaise(v.price),
-                is_default: v.isDefault || idx === 0,
-                is_available: v.isAvailable ?? true,
-                display_order: idx,
-              }))
-            );
-          }
-        }
-
-        // Sync add-ons
-        if (updates.addOnGroups !== undefined) {
-          await supabase.from("menu_addons").delete().eq("menu_item_id", id);
-          const addOns = updates.addOnGroups.flatMap((g) => g.options);
-          if (addOns.length > 0) {
-            await supabase.from("menu_addons").insert(
-              addOns.map((opt) => ({
-                menu_item_id: id,
-                name: opt.name,
-                price_paise: rupeesToPaise(opt.price),
-                is_available: true,
-              }))
-            );
-          }
-        }
-      } catch (e) {
-        console.warn("Failed updating menu item in Supabase:", e);
-      }
+    try {
+      await fetch("/api/menu", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "x-staff-pin": "1234" },
+        body: JSON.stringify({ id, ...updates }),
+      });
+    } catch (e) {
+      console.warn("Failed updating menu item via /api/menu:", e);
     }
   };
 
   const deleteMenuItem = async (id: string): Promise<void> => {
     setMenuItems((prev) => prev.filter((item) => item.id !== id));
 
-    const supabase = getSupabaseBrowserClient();
-    if (supabase && id.length === 36) {
-      try {
-        await supabase.from("menu_items").delete().eq("id", id);
-      } catch (e) {
-        console.warn("Failed deleting menu item from Supabase:", e);
-      }
+    try {
+      await fetch(`/api/menu?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+        headers: { "x-staff-pin": "1234" },
+      });
+    } catch (e) {
+      console.warn("Failed deleting menu item via /api/menu:", e);
     }
   };
 

@@ -4,7 +4,8 @@ import React, { useState } from "react";
 import Image from "next/image";
 import { QRCodeSVG } from "qrcode.react";
 import { TableState } from "@/types";
-import { DROPOUT_TABLES, TableNumber } from "@/lib/utils";
+import { TableNumber } from "@/lib/utils";
+import { useRestaurant } from "@/lib/store/restaurant-store";
 import {
   Dialog,
   DialogContent,
@@ -27,8 +28,9 @@ export function QRGeneratorDialog({
   open,
   onOpenChange,
 }: QRGeneratorDialogProps) {
+  const { tables } = useRestaurant();
   const [selectedTableNum, setSelectedTableNum] = useState<TableNumber>(
-    table?.tableNumber || "Table 01"
+    table?.tableNumber || tables[0]?.tableNumber || "Table 01"
   );
 
   // Update selected if table prop changes
@@ -57,25 +59,28 @@ export function QRGeneratorDialog({
             Table QR Stand Generator
           </DialogTitle>
           <DialogDescription className="text-xs">
-            Printable QR stand artwork for Table 01 to Table 10.
+            Printable QR stand artwork for your {tables.length} active dining tables.
           </DialogDescription>
         </DialogHeader>
 
         {/* Table Selector Tabs */}
         <div className="flex gap-1 overflow-x-auto no-scrollbar py-2">
-          {DROPOUT_TABLES.map((t) => (
-            <button
-              key={t}
-              onClick={() => setSelectedTableNum(t)}
-              className={`shrink-0 px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
-                selectedTableNum === t
-                  ? "bg-primary text-white shadow-xs"
-                  : "bg-muted text-muted-foreground hover:bg-muted/80"
-              }`}
-            >
-              {t.replace("Table ", "T-")}
-            </button>
-          ))}
+          {tables.map((tbl) => {
+            const t = tbl.tableNumber;
+            return (
+              <button
+                key={t}
+                onClick={() => setSelectedTableNum(t)}
+                className={`shrink-0 px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
+                  selectedTableNum === t
+                    ? "bg-primary text-white shadow-xs"
+                    : "bg-muted text-muted-foreground hover:bg-muted/80"
+                }`}
+              >
+                {t.replace("Table ", "T-")}
+              </button>
+            );
+          })}
         </div>
 
         {/* Printable Stand Artwork Preview */}

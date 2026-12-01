@@ -110,8 +110,38 @@ export async function POST(req: NextRequest) {
 
     const idempotencyKey = (headerIdempotency || body.idempotencyKey || "").trim();
 
-    // 1. Strict table validation
-    const normalizedTable = normalizeTableNumber(body.tableNumber);
+    // 1. Strict table validation against active tables
+    const rawTableStr = sanitizeText(body.tableNumber, 40);
+    let normalizedTable = normalizeTableNumber(rawTableStr);
+
+    const supabaseAdmin = getSupabaseAdminClient();
+    if (supabaseAdmin) {
+      const lookupName = normalizedTable || rawTableStr;
+      if (!lookupName) {
+        return NextResponse.json(
+          { error: "Invalid dining table. Please choose an active dining table." },
+          { status: 400 }
+        );
+      }
+
+      const { data: activeTableRow, error: tableCheckErr } = await supabaseAdmin
+        .from("restaurant_tables")
+        .select("id, table_number, is_active")
+        .ilike("table_number", lookupName)
+        .eq("is_active", true)
+        .maybeSingle();
+
+      if (!tableCheckErr) {
+        if (!activeTableRow) {
+          return NextResponse.json(
+            { error: `${lookupName} is not an active dining table. Please scan a valid table QR.` },
+            { status: 400 }
+          );
+        }
+        normalizedTable = activeTableRow.table_number as TableNumber;
+      }
+    }
+
     if (!normalizedTable) {
       return NextResponse.json(
         { error: "Invalid dining table. Please choose a valid dining table." },
@@ -141,9 +171,6 @@ export async function POST(req: NextRequest) {
     // 3. Validate payment method
     const paymentMethod: PaymentMethod =
       body.paymentMethod === "upi_online" ? "upi_online" : "counter";
-
-    // 3. Supabase Admin Client
-    const supabaseAdmin = getSupabaseAdminClient();
 
     // 4. Duplicate submission protection via Idempotency Key
     if (idempotencyKey && supabaseAdmin) {

@@ -17,11 +17,35 @@ import { toast } from "sonner";
 
 export default function TableLandingPage() {
   const params = useParams();
-  const rawTableId = params?.tableId as string;
+  const rawTableId = decodeURIComponent((params?.tableId as string) || "").trim();
 
-  const validTable = useMemo(() => normalizeTableNumber(rawTableId), [rawTableId]);
+  const {
+    tables,
+    isTablesLoaded,
+    selectedTable,
+    setSelectedTable,
+    menuItems,
+    categories,
+    cartCount,
+    cartTotal,
+  } = useRestaurant();
 
-  const { selectedTable, setSelectedTable, menuItems, categories, cartCount, cartTotal } = useRestaurant();
+  const validTable = useMemo(() => {
+    if (!isTablesLoaded || !rawTableId) return null;
+
+    const candidateNormalized = normalizeTableNumber(rawTableId);
+    const rawSlug = rawTableId.toLowerCase().replace(/^table[-_\s]*/i, "");
+
+    const matched = tables.find((t) => {
+      if (candidateNormalized && t.tableNumber.toLowerCase() === candidateNormalized.toLowerCase()) {
+        return true;
+      }
+      const tableSlug = t.tableNumber.toLowerCase().replace(/\s+/g, "-").replace(/^table-/, "");
+      return tableSlug === rawSlug || t.tableNumber.toLowerCase() === rawTableId.toLowerCase();
+    });
+
+    return matched ? matched.tableNumber : null;
+  }, [rawTableId, tables, isTablesLoaded]);
 
   const [cartOpen, setCartOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
@@ -31,13 +55,23 @@ export default function TableLandingPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [selectedDiet, setSelectedDiet] = useState<DietType | "all">("all");
+  const connectedToastRef = React.useRef<string | null>(null);
 
   useEffect(() => {
-    if (validTable && selectedTable !== validTable) {
-      setSelectedTable(validTable);
-      toast.success(`Connected to ${validTable}`);
+    if (!isTablesLoaded) return;
+
+    if (validTable) {
+      if (selectedTable !== validTable) {
+        setSelectedTable(validTable);
+      }
+      if (connectedToastRef.current !== validTable) {
+        connectedToastRef.current = validTable;
+        toast.success(`Connected to ${validTable}`);
+      }
+    } else if (selectedTable && !tables.some((t) => t.tableNumber === selectedTable)) {
+      setSelectedTable(null);
     }
-  }, [validTable, selectedTable, setSelectedTable]);
+  }, [isTablesLoaded, validTable, selectedTable, tables, setSelectedTable]);
 
   const filteredItems = useMemo(() => {
     return menuItems
@@ -75,7 +109,28 @@ export default function TableLandingPage() {
       .filter((sec) => sec.items.length > 0);
   }, [sortedCategories, filteredItems, selectedCategory, searchQuery]);
 
+  if (!isTablesLoaded) {
+    return (
+      <div className="min-h-screen bg-background flex flex-col">
+        <Navbar />
+        <main className="container max-w-md mx-auto my-auto px-4 py-16 text-center space-y-3">
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent mx-auto" />
+          <p className="text-xs font-semibold text-muted-foreground">
+            Verifying dining table...
+          </p>
+        </main>
+      </div>
+    );
+  }
+
   if (!validTable) {
+    const firstTable = tables[0]?.tableNumber;
+    const lastTable = tables[tables.length - 1]?.tableNumber;
+    const activeRangeText =
+      tables.length > 1 && firstTable && lastTable
+        ? `${firstTable} to ${lastTable} (${tables.length} tables)`
+        : tables.map((t) => t.tableNumber).join(", ");
+
     return (
       <div className="min-h-screen bg-background flex flex-col">
         <Navbar />
@@ -85,7 +140,7 @@ export default function TableLandingPage() {
           </div>
           <h2 className="text-xl font-bold text-foreground">Invalid Table QR</h2>
           <p className="text-xs text-muted-foreground">
-            Table &quot;{rawTableId}&quot; is not recognised. We serve Tables 01–10.
+            Table &quot;{rawTableId}&quot; is not active or does not exist. Currently active: {activeRangeText || "none"}.
           </p>
           <Link href="/" className="inline-flex items-center justify-center h-10 px-5 rounded-xl bg-primary text-primary-foreground font-semibold text-xs shadow-sm">
             Go to Menu

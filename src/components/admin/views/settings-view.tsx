@@ -16,7 +16,7 @@ import {
 import { toast } from "sonner";
 
 export function SettingsView() {
-  const { resetToDefaults, clearAllOrders } = useRestaurant();
+  const { resetToDefaults, clearAllOrders, tables } = useRestaurant();
   const [soundEnabled, setSoundEnabled] = useState(true);
 
   const handleReset = async () => {
@@ -94,7 +94,7 @@ export function SettingsView() {
             <span className="font-bold text-muted-foreground uppercase tracking-wider block">
               Dining Table Count
             </span>
-            <p className="font-bold text-foreground">10 Fixed Tables (Table 01 to Table 10)</p>
+            <p className="font-bold text-foreground">{tables.length} Active Dining Tables</p>
           </div>
         </div>
       </div>

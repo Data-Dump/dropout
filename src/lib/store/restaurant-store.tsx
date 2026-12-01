@@ -17,7 +17,7 @@ import {
   StaffMember,
   TableState,
 } from "@/types";
-import { DROPOUT_TABLES, TableNumber, paiseToRupees, normalizeOrderStatus, normalizePaymentStatus, getItemParcelChargeRupees } from "@/lib/utils";
+import { DROPOUT_TABLES, TableNumber, normalizeTableNumber, paiseToRupees, normalizeOrderStatus, normalizePaymentStatus, getItemParcelChargeRupees } from "@/lib/utils";
 import { CAFE_DETAILS, MOCK_CATEGORIES, MOCK_MENU_ITEMS } from "@/lib/data/mock-menu";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { playNewOrderChime } from "@/lib/audio";
@@ -37,6 +37,7 @@ interface RestaurantContextType {
   selectedTable: TableNumber | null;
   setSelectedTable: (table: TableNumber | null) => void;
   tables: TableState[];
+  isTablesLoaded: boolean;
   updateTableCapacity: (tableNumber: TableNumber, capacity: number) => void;
   addTable: (tableNumber: string, capacity?: number) => Promise<boolean>;
   removeTable: (tableNumber: TableNumber) => Promise<boolean>;
@@ -156,6 +157,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
   const [menuItems, setMenuItems] = useState<MenuItem[]>(MOCK_MENU_ITEMS);
   const [categories, setCategories] = useState<Category[]>(MOCK_CATEGORIES);
   const [tableList, setTableList] = useState<TableNumber[]>([...DROPOUT_TABLES]);
+  const [isTablesLoaded, setIsTablesLoaded] = useState<boolean>(false);
   const [tableCapacities, setTableCapacities] = useState<Record<string, number>>(DEFAULT_CAPACITIES);
   const [staff, setStaff] = useState<StaffMember[]>(INITIAL_STAFF);
   const [currentStaff, setCurrentStaff] = useState<StaffMember | null>(null);
@@ -323,11 +325,11 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
   // Supabase Realtime synchronization & Initial data sync
   useEffect(() => {
     const supabase = getSupabaseBrowserClient();
-    if (!supabase) return;
 
     let isMounted = true;
 
     const syncCategories = async () => {
+      if (!supabase) return;
       try {
         const { data: dbCategories, error } = await supabase
           .from("menu_categories")
@@ -354,23 +356,69 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
 
     const syncTables = async () => {
       try {
-        const { data: dbTables, error } = await supabase
-          .from("restaurant_tables")
-          .select("table_number, capacity, is_active")
-          .eq("is_active", true)
-          .order("table_number", { ascending: true });
+        const res = await fetch("/api/tables", { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          if (isMounted && Array.isArray(data?.tables) && data.tables.length > 0) {
+            const sortedRows = [...data.tables].sort((a: { table_number: string }, b: { table_number: string }) => {
+              const numA = parseInt(String(a.table_number).replace(/\D/g, "") || "0", 10);
+              const numB = parseInt(String(b.table_number).replace(/\D/g, "") || "0", 10);
+              if (numA && numB && numA !== numB) return numA - numB;
+              return String(a.table_number).localeCompare(String(b.table_number));
+            });
+            const list = sortedRows.map((t: { table_number: string }) => t.table_number as TableNumber);
+            setTableList(list);
+            const caps: Record<string, number> = {};
+            sortedRows.forEach((t: { table_number: string; capacity?: number }) => {
+              caps[t.table_number] = t.capacity || 4;
+            });
+            setTableCapacities((prev) => ({ ...prev, ...caps }));
+            setSelectedTableState((prev) => {
+              if (prev && !list.includes(prev)) {
+                try {
+                  localStorage.removeItem(LOCAL_STORAGE_KEYS.SELECTED_TABLE);
+                } catch {
+                  // ignore
+                }
+                return null;
+              }
+              return prev;
+            });
+            setIsTablesLoaded(true);
+            return;
+          }
+        }
+      } catch (err) {
+        console.warn("Tables API sync failed, falling back to browser client:", err);
+      }
 
-        if (isMounted && !error && dbTables && dbTables.length > 0) {
-          const list = dbTables.map((t) => t.table_number as TableNumber);
-          setTableList(list);
-          const caps: Record<string, number> = {};
-          dbTables.forEach((t) => {
-            caps[t.table_number] = t.capacity || 4;
-          });
-          setTableCapacities((prev) => ({ ...prev, ...caps }));
+      try {
+        if (supabase) {
+          const { data: dbTables, error } = await supabase
+            .from("restaurant_tables")
+            .select("table_number, capacity, is_active")
+            .eq("is_active", true);
+
+          if (isMounted && !error && dbTables && dbTables.length > 0) {
+            const sortedRows = [...dbTables].sort((a, b) => {
+              const numA = parseInt(String(a.table_number).replace(/\D/g, "") || "0", 10);
+              const numB = parseInt(String(b.table_number).replace(/\D/g, "") || "0", 10);
+              if (numA && numB && numA !== numB) return numA - numB;
+              return String(a.table_number).localeCompare(String(b.table_number));
+            });
+            const list = sortedRows.map((t) => t.table_number as TableNumber);
+            setTableList(list);
+            const caps: Record<string, number> = {};
+            sortedRows.forEach((t) => {
+              caps[t.table_number] = t.capacity || 4;
+            });
+            setTableCapacities((prev) => ({ ...prev, ...caps }));
+          }
         }
       } catch (err) {
         console.warn("Tables sync skipped:", err);
+      } finally {
+        if (isMounted) setIsTablesLoaded(true);
       }
     };
 
@@ -391,6 +439,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
         console.warn("Failed fetching from /api/menu, falling back to direct client:", err);
       }
 
+      if (!supabase) return;
       try {
         const { data: dbItems, error } = await supabase
           .from("menu_items")
@@ -597,50 +646,61 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
 
     // Set up Supabase Realtime channel across all menu & order tables
     const realtimeChannel = supabase
-      .channel("dropout-pos-menu-realtime")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "orders" },
-        async () => {
-          syncOrders();
-        }
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "menu_categories" },
-        async () => {
-          syncCategories();
-        }
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "menu_items" },
-        async () => {
-          syncMenuItems();
-        }
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "menu_variants" },
-        async () => {
-          syncMenuItems();
-        }
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "menu_addons" },
-        async () => {
-          syncMenuItems();
-        }
-      )
-      .subscribe();
+      ? supabase
+          .channel("dropout-pos-menu-realtime")
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "orders" },
+            async () => {
+              syncOrders();
+            }
+          )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "restaurant_tables" },
+            async () => {
+              syncTables();
+            }
+          )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "menu_categories" },
+            async () => {
+              syncCategories();
+            }
+          )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "menu_items" },
+            async () => {
+              syncMenuItems();
+            }
+          )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "menu_variants" },
+            async () => {
+              syncMenuItems();
+            }
+          )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "menu_addons" },
+            async () => {
+              syncMenuItems();
+            }
+          )
+          .subscribe()
+      : null;
 
     return () => {
       isMounted = false;
       clearInterval(pollingTimer);
       window.removeEventListener("focus", handleVisibilitySync);
       document.removeEventListener("visibilitychange", handleVisibilitySync);
-      supabase.removeChannel(realtimeChannel);
+      if (supabase && realtimeChannel) {
+        supabase.removeChannel(realtimeChannel);
+      }
     };
   }, []);
 
@@ -1257,13 +1317,16 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
   };
 
   const addTable = async (tableNum: string, capacity = 4): Promise<boolean> => {
-    let cleanName = tableNum.trim();
-    if (!cleanName.toLowerCase().startsWith("table")) {
-      const numMatch = cleanName.match(/^\d+$/);
-      cleanName = numMatch ? `Table ${cleanName.padStart(2, "0")}` : `Table ${cleanName}`;
+    const rawTrimmed = tableNum.trim();
+    const normalized = normalizeTableNumber(rawTrimmed);
+    let cleanName = normalized || rawTrimmed;
+    if (!normalized) {
+      cleanName = cleanName.toLowerCase().startsWith("table")
+        ? `Table ${cleanName.replace(/^table\s*/i, "").trim()}`
+        : `Table ${cleanName}`;
     }
 
-    if (tableList.includes(cleanName as TableNumber)) {
+    if (tableList.some((t) => t.toLowerCase() === cleanName.toLowerCase())) {
       toast.error(`${cleanName} already exists!`);
       return false;
     }
@@ -1271,9 +1334,11 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     const updated = [...tableList, cleanName as TableNumber].sort((a, b) => {
       const numA = parseInt(a.replace(/\D/g, "") || "0", 10);
       const numB = parseInt(b.replace(/\D/g, "") || "0", 10);
-      return numA - numB;
+      if (numA && numB && numA !== numB) return numA - numB;
+      return a.localeCompare(b);
     });
 
+    const previousList = tableList;
     setTableList(updated);
     setTableCapacities((prev) => ({
       ...prev,
@@ -1281,13 +1346,22 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     }));
 
     try {
-      await fetch("/api/tables", {
+      const res = await fetch("/api/tables", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ tableNumber: cleanName, capacity }),
       });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        setTableList(previousList);
+        toast.error(errData?.error || "Failed to save table to database");
+        return false;
+      }
     } catch (e) {
       console.warn("Could not insert table via /api/tables:", e);
+      setTableList(previousList);
+      toast.error("Network error while adding table");
+      return false;
     }
 
     toast.success(`${cleanName} added to dining floor!`);
@@ -1312,6 +1386,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
       return false;
     }
 
+    const previousList = tableList;
     const updated = tableList.filter((t) => t !== tableNum);
     setTableList(updated);
 
@@ -1320,11 +1395,20 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     }
 
     try {
-      await fetch(`/api/tables?tableNumber=${encodeURIComponent(tableNum)}`, {
+      const res = await fetch(`/api/tables?tableNumber=${encodeURIComponent(tableNum)}`, {
         method: "DELETE",
       });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        setTableList(previousList);
+        toast.error(errData?.error || "Failed to remove table from database");
+        return false;
+      }
     } catch (e) {
       console.warn("Could not deactivate table via /api/tables:", e);
+      setTableList(previousList);
+      toast.error("Network error while removing table");
+      return false;
     }
 
     toast.success(`${tableNum} removed from dining floor.`);
@@ -1472,6 +1556,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
         selectedTable,
         setSelectedTable,
         tables,
+        isTablesLoaded,
         updateTableCapacity,
         addTable,
         removeTable,

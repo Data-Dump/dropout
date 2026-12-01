@@ -33,15 +33,21 @@ export async function GET(req: NextRequest) {
 
     const { data, error } = await supabaseAdmin
       .from("restaurant_tables")
-      .select("table_number, capacity, is_active")
-      .eq("is_active", true)
-      .order("table_number", { ascending: true });
+      .select("table_number, qr_slug, capacity, is_active")
+      .eq("is_active", true);
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    return NextResponse.json({ tables: data || [] });
+    const sorted = [...(data || [])].sort((a, b) => {
+      const numA = parseInt(String(a.table_number).replace(/\D/g, "") || "0", 10);
+      const numB = parseInt(String(b.table_number).replace(/\D/g, "") || "0", 10);
+      if (numA && numB && numA !== numB) return numA - numB;
+      return String(a.table_number).localeCompare(String(b.table_number));
+    });
+
+    return NextResponse.json({ tables: sorted });
   } catch (err: unknown) {
     console.error("Tables GET error:", err);
     return NextResponse.json({ error: safeServerError(err) }, { status: 500 });

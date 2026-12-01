@@ -16,15 +16,13 @@ import {
   RefreshCw,
   Database,
   ShieldAlert,
-  Lock,
-  ArrowRight,
   FileSpreadsheet,
 } from "lucide-react";
 import { toast } from "sonner";
 import { SalesReportResponse } from "@/app/api/reports/route";
 
 export function SalesReportsView() {
-  const { currentStaff, adminLogin } = useRestaurant();
+  const { adminRole } = useRestaurant();
   const [timeframe, setTimeframe] = useState<"today" | "week" | "month" | "custom">("today");
   const [customStart, setCustomStart] = useState<string>(() => {
     const d = new Date();
@@ -36,10 +34,8 @@ export function SalesReportsView() {
   const [loading, setLoading] = useState(true);
   const [reportData, setReportData] = useState<SalesReportResponse | null>(null);
 
-  // Staff permission check: Only "Manager" or Admin can view financial sales reports
-  const isManagerOrAdmin = !currentStaff || currentStaff.role === "Manager" || currentStaff.id === "stf-1";
-  const [elevatePin, setElevatePin] = useState("");
-  const [pinError, setPinError] = useState(false);
+  // Strict RBAC check: Only SuperAdmin can view financial sales reports
+  const isManagerOrAdmin = adminRole === "superadmin";
 
   // Fetch report from server API (authoritative Supabase queries)
   const fetchReport = useCallback(async () => {
@@ -72,22 +68,6 @@ export function SalesReportsView() {
       fetchReport();
     }
   }, [fetchReport, isManagerOrAdmin]);
-
-  // Elevate permission with Manager PIN
-  const handleElevateRole = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!elevatePin) return;
-
-    const ok = adminLogin(elevatePin);
-    if (ok) {
-      toast.success("Manager clearance granted");
-      setPinError(false);
-      setElevatePin("");
-    } else {
-      setPinError(true);
-      toast.error("Invalid Manager PIN.");
-    }
-  };
 
   // CSV Export: Itemized Dish Sales Summary
   const handleExportItemSalesCSV = () => {
@@ -159,42 +139,21 @@ export function SalesReportsView() {
     }
   };
 
-  // Staff Permission Gate
+  // Strict Role Gate
   if (!isManagerOrAdmin) {
     return (
-      <div className="rounded-3xl border border-border/80 bg-card p-8 sm:p-12 text-center max-w-lg mx-auto my-8 shadow-md space-y-5">
+      <div className="rounded-3xl border border-border/80 bg-card p-8 sm:p-12 text-center max-w-lg mx-auto my-8 shadow-md space-y-4">
         <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-500/10 text-amber-600 border border-amber-500/20">
           <ShieldAlert className="h-7 w-7" />
         </div>
         <div className="space-y-1">
           <h3 className="text-xl font-black text-foreground tracking-tight">
-            Manager Authorization Required
+            SuperAdmin Authorization Required
           </h3>
           <p className="text-xs text-muted-foreground">
-            Current staff role (<strong>{currentStaff?.role}</strong>) does not have permission to view sensitive cafe revenue and financial reports.
+            Your current role (<strong>{adminRole || "guest"}</strong>) does not have permission to view financial reports. Sign in with the SuperAdmin account.
           </p>
         </div>
-
-        <form onSubmit={handleElevateRole} className="space-y-3 pt-2">
-          <input
-            type="password"
-            maxLength={4}
-            placeholder="Enter Manager PIN"
-            value={elevatePin}
-            onChange={(e) => {
-              setElevatePin(e.target.value);
-              setPinError(false);
-            }}
-            className={`w-full rounded-xl border bg-background px-4 py-2.5 text-center text-lg tracking-widest font-mono font-bold focus:outline-none focus:ring-2 ${
-              pinError ? "border-destructive text-destructive focus:ring-destructive" : "border-input focus:ring-primary"
-            }`}
-          />
-          <Button type="submit" className="w-full h-10 rounded-xl text-xs font-bold gap-2">
-            <Lock className="h-4 w-4" />
-            <span>Unlock Financial Reports</span>
-            <ArrowRight className="h-4 w-4" />
-          </Button>
-        </form>
       </div>
     );
   }

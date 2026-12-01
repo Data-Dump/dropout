@@ -7,12 +7,15 @@ import { MenuItem, MenuItemVariant, AddOnOption, AddOnGroup, DietType } from "@/
 
 export const dynamic = "force-dynamic";
 
-function isAuthorized(req: NextRequest): boolean {
+function requireSuperAdmin(req: NextRequest): NextResponse | null {
   const session = getStaffSessionFromRequest(req);
-  if (session) return true;
-  const pinHeader = req.headers.get("x-staff-pin");
-  const validPin = process.env.STAFF_PIN || "1234";
-  return pinHeader === validPin || pinHeader === "1234";
+  if (!session) {
+    return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+  }
+  if (session.role !== "superadmin") {
+    return NextResponse.json({ error: "Forbidden: SuperAdmin access required" }, { status: 403 });
+  }
+  return null;
 }
 
 /**
@@ -136,9 +139,8 @@ export async function POST(req: NextRequest) {
       return directBrowserBlockedResponse();
     }
 
-    if (!isAuthorized(req)) {
-      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
-    }
+    const authErr = requireSuperAdmin(req);
+    if (authErr) return authErr;
 
     const supabaseAdmin = getSupabaseAdminClient();
     if (!supabaseAdmin) {
@@ -242,9 +244,8 @@ export async function PATCH(req: NextRequest) {
       return directBrowserBlockedResponse();
     }
 
-    if (!isAuthorized(req)) {
-      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
-    }
+    const authErr = requireSuperAdmin(req);
+    if (authErr) return authErr;
 
     const supabaseAdmin = getSupabaseAdminClient();
     if (!supabaseAdmin) {
@@ -357,9 +358,8 @@ export async function DELETE(req: NextRequest) {
       return directBrowserBlockedResponse();
     }
 
-    if (!isAuthorized(req)) {
-      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
-    }
+    const authErr = requireSuperAdmin(req);
+    if (authErr) return authErr;
 
     const supabaseAdmin = getSupabaseAdminClient();
     if (!supabaseAdmin) {

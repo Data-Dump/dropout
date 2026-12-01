@@ -11,16 +11,21 @@ export async function POST(req: NextRequest) {
 
     const webhookSecret = (process.env.RAZORPAY_WEBHOOK_SECRET || process.env.RAZORPAY_KEY_SECRET || "").trim();
 
-    if (webhookSecret && signature) {
-      const expectedSignature = crypto
-        .createHmac("sha256", webhookSecret)
-        .update(rawBody)
-        .digest("hex");
+    if (!webhookSecret || !signature) {
+      console.warn("Razorpay Webhook rejected: Missing webhook secret or signature header");
+      return NextResponse.json({ error: "Missing webhook signature" }, { status: 401 });
+    }
 
-      if (expectedSignature !== signature) {
-        console.warn("Razorpay Webhook signature mismatch");
-        return NextResponse.json({ error: "Invalid signature" }, { status: 400 });
-      }
+    const expectedSignature = crypto
+      .createHmac("sha256", webhookSecret)
+      .update(rawBody)
+      .digest("hex");
+
+    const sigBuf = Buffer.from(signature, "utf8");
+    const expectedBuf = Buffer.from(expectedSignature, "utf8");
+    if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+      console.warn("Razorpay Webhook signature mismatch");
+      return NextResponse.json({ error: "Invalid signature" }, { status: 401 });
     }
 
     const payload = JSON.parse(rawBody);

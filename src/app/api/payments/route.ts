@@ -167,6 +167,9 @@ export async function PATCH(req: NextRequest) {
     if (!session) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
+    if (session.role !== "superadmin") {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
 
     const body = await req.json();
     const { orderId, paymentId, status } = body;
@@ -224,6 +227,9 @@ export async function DELETE(req: NextRequest) {
     const session = getStaffSessionFromRequest(req);
     if (!session) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+    }
+    if (session.role !== "superadmin") {
+      return NextResponse.json({ error: "Forbidden: SuperAdmin access required" }, { status: 403 });
     }
 
     const supabaseAdmin = getSupabaseAdminClient();

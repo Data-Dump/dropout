@@ -733,8 +733,8 @@ export async function GET(req: NextRequest) {
       status: normalizeOrderStatus(row.status),
       paymentMethod: row.payment_method,
       paymentStatus: normalizePaymentStatus(row.payment_status),
-      customerName: row.customer_name || undefined,
-      customerPhone: row.customer_phone || undefined,
+      customerName: session ? row.customer_name || undefined : undefined,
+      customerPhone: session ? row.customer_phone || undefined : undefined,
       notes: row.notes || undefined,
       idempotencyKey: row.idempotency_key || undefined,
       createdAt: row.created_at,
@@ -760,6 +760,17 @@ export async function PATCH(req: NextRequest) {
 
     if (!orderId) {
       return NextResponse.json({ error: "orderId is required" }, { status: 400 });
+    }
+
+    const normalizedNextStatus = status ? normalizeOrderStatus(status) : null;
+    if (
+      session.role !== "superadmin" &&
+      (paymentStatus !== undefined || normalizedNextStatus === "CANCELLED")
+    ) {
+      return NextResponse.json(
+        { error: "Forbidden: Only SuperAdmin can modify payment status or cancel orders" },
+        { status: 403 }
+      );
     }
 
     const updates: Record<string, unknown> = {
@@ -830,14 +841,13 @@ export async function DELETE(req: NextRequest) {
     if (!session) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
+    if (session.role !== "superadmin") {
+      return NextResponse.json({ error: "Forbidden: SuperAdmin access required" }, { status: 403 });
+    }
 
     const { searchParams } = new URL(req.url);
     const orderId = searchParams.get("orderId");
     const clearAll = searchParams.get("all") === "true";
-
-    if (clearAll && session.role !== "superadmin") {
-      return NextResponse.json({ error: "Forbidden: SuperAdmin access required" }, { status: 403 });
-    }
 
     const supabaseAdmin = getSupabaseAdminClient();
     if (!supabaseAdmin) {

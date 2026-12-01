@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import Image from "next/image";
+import { useRouter } from "next/navigation";
 import { useRestaurant } from "@/lib/store/restaurant-store";
 import {
   Lock,
@@ -14,6 +15,7 @@ import {
   UtensilsCrossed,
   Sparkles,
   CheckCircle2,
+  Mail,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { unlockAudioContext, playNewOrderChime } from "@/lib/audio";
@@ -21,15 +23,37 @@ import { toast } from "sonner";
 
 type RoleOption = "SuperAdmin" | "Kitchen";
 
-export function AdminAuthGate({ children }: { children: React.ReactNode }) {
-  const { isAdminAuthenticated, adminLoginWithCredentials } = useRestaurant();
-  const [selectedRole, setSelectedRole] = useState<RoleOption>("SuperAdmin");
+export function AdminAuthGate({
+  children,
+  defaultRole = "SuperAdmin",
+}: {
+  children?: React.ReactNode;
+  defaultRole?: RoleOption;
+}) {
+  const router = useRouter();
+  const { isAdminAuthenticated, isAuthChecking, adminLoginWithCredentials } = useRestaurant();
+  const [selectedRole, setSelectedRole] = useState<RoleOption>(defaultRole);
+  const [customEmail, setCustomEmail] = useState("");
+  const [showEmailField, setShowEmailField] = useState(false);
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  if (isAdminAuthenticated) {
+  if (isAuthChecking) {
+    return (
+      <div className="min-h-screen bg-[#FAF8F5] flex flex-col items-center justify-center p-6">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+          <p className="text-xs font-semibold text-muted-foreground">
+            Verifying encrypted session...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (isAdminAuthenticated && children) {
     return <>{children}</>;
   }
 
@@ -44,7 +68,9 @@ export function AdminAuthGate({ children }: { children: React.ReactNode }) {
     setErrorMessage(null);
 
     try {
-      const result = await adminLoginWithCredentials(selectedRole, password.trim());
+      const accountToUse =
+        showEmailField && customEmail.trim() ? customEmail.trim() : selectedRole;
+      const result = await adminLoginWithCredentials(accountToUse, password.trim());
       if (result.success) {
         unlockAudioContext();
         if (result.role === "kitchen") {
@@ -54,6 +80,7 @@ export function AdminAuthGate({ children }: { children: React.ReactNode }) {
           toast.success("Welcome back, SuperAdmin! Full POS management unlocked.");
         }
         setPassword("");
+        router.refresh();
       } else {
         setErrorMessage(result.error || `Invalid password for ${selectedRole}. Please try again.`);
         toast.error("Authentication failed");
@@ -85,13 +112,13 @@ export function AdminAuthGate({ children }: { children: React.ReactNode }) {
           <div className="space-y-1">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary/10 border border-primary/20 text-primary text-[10px] font-extrabold uppercase tracking-widest">
               <ShieldCheck className="h-3 w-3" />
-              <span>Admin Management Portal</span>
+              <span>Staff Security Portal</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
               Sign In to POS
             </h1>
             <p className="text-xs text-muted-foreground max-w-xs mx-auto">
-              Select your role and enter your password to access the DROPOUT Cafe management system.
+              Select your role and enter your Supabase Auth password to access the DROPOUT Cafe management system.
             </p>
           </div>
         </div>
@@ -112,10 +139,9 @@ export function AdminAuthGate({ children }: { children: React.ReactNode }) {
           {/* Role / Username Selection Tabs */}
           <div className="space-y-1.5">
             <label className="text-xs font-bold text-foreground uppercase tracking-wider block">
-              Select Username / Role
+              Select Role
             </label>
             <div className="grid grid-cols-2 gap-2.5">
-              {/* SuperAdmin Role Option */}
               <button
                 type="button"
                 onClick={() => {
@@ -147,7 +173,6 @@ export function AdminAuthGate({ children }: { children: React.ReactNode }) {
                 </div>
               </button>
 
-              {/* Kitchen Role Option */}
               <button
                 type="button"
                 onClick={() => {
@@ -187,10 +212,38 @@ export function AdminAuthGate({ children }: { children: React.ReactNode }) {
               <User className="h-3.5 w-3.5 text-primary" />
               <span>Logging in as: <strong>{selectedRole}</strong></span>
             </span>
-            <span className="text-[10px] font-semibold text-foreground/80">
-              {selectedRole === "Kitchen" ? "Orders View Only" : "All 10 Sections"}
-            </span>
+            <button
+              type="button"
+              onClick={() => setShowEmailField((v) => !v)}
+              className="text-[10px] font-bold text-primary hover:underline"
+            >
+              {showEmailField ? "Use default email" : "Custom email?"}
+            </button>
           </div>
+
+          {showEmailField && (
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-foreground uppercase tracking-wider block">
+                Supabase Staff Email
+              </label>
+              <div className="relative">
+                <Mail className="absolute left-3.5 top-3 h-4 w-4 text-muted-foreground" />
+                <input
+                  type="email"
+                  autoComplete="username"
+                  placeholder={
+                    selectedRole === "SuperAdmin"
+                      ? "superadmin@dropoutcafe.in"
+                      : "kitchen@dropoutcafe.in"
+                  }
+                  value={customEmail}
+                  onChange={(e) => setCustomEmail(e.target.value)}
+                  disabled={isLoading}
+                  className="w-full rounded-xl border border-input bg-background pl-10 pr-4 py-2.5 text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary transition-all"
+                />
+              </div>
+            </div>
+          )}
 
           {/* Password Field */}
           <div className="space-y-1.5">
@@ -257,10 +310,10 @@ export function AdminAuthGate({ children }: { children: React.ReactNode }) {
         <div className="pt-2 text-center border-t border-border/50 space-y-1">
           <p className="text-[11px] text-muted-foreground flex items-center justify-center gap-1">
             <Sparkles className="h-3 w-3 text-primary" />
-            <span>Encrypted cloud session authenticated via Supabase Auth</span>
+            <span>Encrypted HttpOnly session backed by Supabase Auth</span>
           </p>
           <span className="text-[10px] text-muted-foreground/70 block">
-            DROPOUT Cafe & Restro POS Engine v1.0
+            DROPOUT Cafe &amp; Restro POS Security
           </span>
         </div>
       </div>

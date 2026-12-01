@@ -63,7 +63,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    if (!orderRecord && body.orderNumber && body.amountPaise) {
+    if (!orderRecord && !supabaseAdmin && body.orderNumber && body.amountPaise) {
       orderRecord = {
         id: body.orderId,
         order_number: body.orderNumber,

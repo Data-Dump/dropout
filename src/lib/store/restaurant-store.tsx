@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useEffect, useState, useMemo, useRef } from "react";
+import { usePathname } from "next/navigation";
 import {
   AddOnOption,
   AdminRole,
@@ -97,10 +98,10 @@ interface RestaurantContextType {
 
   // Admin Auth & Role
   isAdminAuthenticated: boolean;
+  isAuthChecking: boolean;
   adminRole: AdminRole;
-  adminLogin: (pin: string) => boolean;
   adminLoginWithCredentials: (account: string, password: string) => Promise<{ success: boolean; role?: AdminRole; error?: string }>;
-  adminLogout: () => void;
+  adminLogout: () => Promise<void>;
 
   // Reset state
   resetToDefaults: () => void;
@@ -116,8 +117,6 @@ const LOCAL_STORAGE_KEYS = {
   TABLE_CAPACITIES: "dropout_pos_table_capacities",
   TABLE_LIST: "dropout_pos_table_list",
   STAFF: "dropout_pos_staff",
-  ADMIN_AUTH: "dropout_pos_admin_auth",
-  ADMIN_ROLE: "dropout_pos_admin_role",
   SELECTED_TABLE: "dropout_pos_selected_table",
 };
 
@@ -127,45 +126,9 @@ const INITIAL_STAFF: StaffMember[] = [
     name: "Kaushal Malvi",
     role: "Manager",
     phone: "+91 96446 79988",
-    pin: "1234",
+    pin: "",
     status: "on_duty",
     joinedDate: "2024-01-15",
-  },
-  {
-    id: "stf-2",
-    name: "Chef Aniket Joshi",
-    role: "Head Chef",
-    phone: "+91 98220 12345",
-    pin: "4321",
-    status: "on_duty",
-    joinedDate: "2024-02-01",
-  },
-  {
-    id: "stf-3",
-    name: "Priya Sharma",
-    role: "Cashier",
-    phone: "+91 97654 32109",
-    pin: "1122",
-    status: "on_duty",
-    joinedDate: "2024-03-10",
-  },
-  {
-    id: "stf-4",
-    name: "Vikram Malhotra",
-    role: "Barista",
-    phone: "+91 99887 76655",
-    pin: "5544",
-    status: "off_duty",
-    joinedDate: "2024-04-05",
-  },
-  {
-    id: "stf-5",
-    name: "Suraj Jadhav",
-    role: "Server",
-    phone: "+91 91234 56780",
-    pin: "9900",
-    status: "on_duty",
-    joinedDate: "2024-05-20",
   },
 ];
 
@@ -186,6 +149,7 @@ const DEFAULT_CAPACITIES: Record<string, number> = {
 const INITIAL_EMPTY_ORDERS: Order[] = [];
 
 export function RestaurantProvider({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
   const [selectedTable, setSelectedTableState] = useState<TableNumber | null>(null);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [orders, setOrders] = useState<Order[]>(INITIAL_EMPTY_ORDERS);
@@ -194,12 +158,18 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
   const [tableList, setTableList] = useState<TableNumber[]>([...DROPOUT_TABLES]);
   const [tableCapacities, setTableCapacities] = useState<Record<string, number>>(DEFAULT_CAPACITIES);
   const [staff, setStaff] = useState<StaffMember[]>(INITIAL_STAFF);
-  const [currentStaff, setCurrentStaff] = useState<StaffMember | null>(INITIAL_STAFF[0]);
+  const [currentStaff, setCurrentStaff] = useState<StaffMember | null>(null);
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState<boolean>(false);
+  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(true);
   const [adminRole, setAdminRole] = useState<AdminRole>(null);
   const [isHydrated, setIsHydrated] = useState(false);
+  const isAdminAuthenticatedRef = useRef<boolean>(false);
   const knownOrderIdsRef = useRef<Set<string>>(new Set());
   const isInitialOrderSyncRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    isAdminAuthenticatedRef.current = isAdminAuthenticated;
+  }, [isAdminAuthenticated]);
 
   // Load state from localStorage on client mount
   useEffect(() => {
@@ -289,19 +259,66 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
         }
       }
 
-      const storedAuth = localStorage.getItem(LOCAL_STORAGE_KEYS.ADMIN_AUTH);
-      if (storedAuth !== null) setIsAdminAuthenticated(storedAuth === "true");
-
-      const storedRole = localStorage.getItem(LOCAL_STORAGE_KEYS.ADMIN_ROLE);
-      if (storedRole === "superadmin" || storedRole === "kitchen") {
-        setAdminRole(storedRole);
-      }
+      // Purge any legacy client-side auth flags so server HttpOnly cookie is single source of truth
+      localStorage.removeItem("dropout_pos_admin_auth");
+      localStorage.removeItem("dropout_pos_admin_role");
     } catch (e) {
       console.warn("Could not parse restaurant local storage:", e);
     } finally {
       setIsHydrated(true);
     }
   }, []);
+
+  // Verify staff HttpOnly session cookie with server on mount and on staff route navigation
+  useEffect(() => {
+    let active = true;
+    const isStaffRoute = pathname?.startsWith("/admin") || pathname?.startsWith("/kitchen");
+
+    if (!isStaffRoute) {
+      setIsAuthChecking(false);
+      return;
+    }
+
+    setIsAuthChecking(true);
+    fetch("/api/admin/session", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : { authenticated: false }))
+      .then((data) => {
+        if (!active) return;
+        if (data?.authenticated && (data.role === "superadmin" || data.role === "kitchen")) {
+          setIsAdminAuthenticated(true);
+          setAdminRole(data.role);
+          setCurrentStaff(
+            data.role === "kitchen"
+              ? {
+                  id: "stf-kitchen",
+                  name: "Kitchen Display Station",
+                  role: "Head Chef",
+                  phone: "",
+                  pin: "",
+                  status: "on_duty",
+                  joinedDate: "2024-01-01",
+                }
+              : INITIAL_STAFF[0]
+          );
+        } else {
+          setIsAdminAuthenticated(false);
+          setAdminRole(null);
+          setCurrentStaff(null);
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setIsAdminAuthenticated(false);
+        setAdminRole(null);
+      })
+      .finally(() => {
+        if (active) setIsAuthChecking(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [pathname]);
 
   // Supabase Realtime synchronization & Initial data sync
   useEffect(() => {
@@ -359,9 +376,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
 
     const syncMenuItems = async () => {
       try {
-        const res = await fetch("/api/menu", {
-          headers: { "x-staff-pin": "1234" },
-        });
+        const res = await fetch("/api/menu");
         if (res.ok) {
           const data = await res.json();
           if (Array.isArray(data?.items) && data.items.length > 0 && isMounted) {
@@ -489,23 +504,16 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
           (window.location.pathname.startsWith("/kitchen") ||
             window.location.pathname.startsWith("/admin"));
 
-        if (!isStaffRoute) {
+        if (!isStaffRoute || !isAdminAuthenticatedRef.current) {
           return;
         }
 
-        const ordersRes = await fetch("/api/orders", {
-          headers: { "x-staff-pin": "1234" },
-        });
+        const ordersRes = await fetch("/api/orders", { cache: "no-store" });
         if (ordersRes.status === 401) {
           if (isMounted) {
             setIsAdminAuthenticated(false);
             setAdminRole(null);
-            try {
-              localStorage.removeItem(LOCAL_STORAGE_KEYS.ADMIN_AUTH);
-              localStorage.removeItem(LOCAL_STORAGE_KEYS.ADMIN_ROLE);
-            } catch {
-              // ignore
-            }
+            setCurrentStaff(null);
           }
           return;
         }
@@ -636,6 +644,24 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     };
   }, []);
 
+  // Immediately fetch authoritative orders whenever staff authentication succeeds
+  useEffect(() => {
+    if (!isAdminAuthenticated) return;
+    const isStaffRoute = pathname?.startsWith("/admin") || pathname?.startsWith("/kitchen");
+    if (!isStaffRoute) return;
+
+    fetch("/api/orders", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((ordersJson) => {
+        if (Array.isArray(ordersJson?.orders)) {
+          knownOrderIdsRef.current = new Set(ordersJson.orders.map((o: Order) => o.id));
+          isInitialOrderSyncRef.current = false;
+          setOrders(ordersJson.orders);
+        }
+      })
+      .catch(() => null);
+  }, [isAdminAuthenticated, pathname]);
+
   // Sync state to localStorage when changes occur
   useEffect(() => {
     if (!isHydrated) return;
@@ -699,15 +725,6 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
       console.warn("Failed saving staff", e);
     }
   }, [staff, isHydrated]);
-
-  useEffect(() => {
-    if (!isHydrated) return;
-    try {
-      localStorage.setItem(LOCAL_STORAGE_KEYS.ADMIN_AUTH, String(isAdminAuthenticated));
-    } catch (e) {
-      console.warn("Failed saving admin auth", e);
-    }
-  }, [isAdminAuthenticated, isHydrated]);
 
   const setSelectedTable = (table: TableNumber | null) => {
     setSelectedTableState(table);
@@ -962,7 +979,6 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
       )
     );
 
-    // Authoritative server-side update via API (bypasses RLS limits, triggers Supabase Realtime broadcast)
     try {
       await fetch("/api/orders", {
         method: "PATCH",
@@ -971,16 +987,6 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
       });
     } catch (err) {
       console.warn("API order status update warning:", err);
-    }
-
-    // Direct Supabase client sync fallback
-    const supabase = getSupabaseBrowserClient();
-    if (supabase && orderId.length === 36) {
-      try {
-        await supabase.from("orders").update({ status: canonicalStatus }).eq("id", orderId);
-      } catch (e) {
-        console.warn("Failed direct status update to Supabase:", e);
-      }
     }
   };
 
@@ -1003,15 +1009,6 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
       });
     } catch (err) {
       console.warn("API payment status update warning:", err);
-    }
-
-    const supabase = getSupabaseBrowserClient();
-    if (supabase && orderId.length === 36) {
-      try {
-        await supabase.from("orders").update({ payment_status: canonicalPaymentStatus }).eq("id", orderId);
-      } catch (e) {
-        console.warn("Failed direct payment update to Supabase:", e);
-      }
     }
   };
 
@@ -1050,7 +1047,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     try {
       await fetch("/api/menu", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json", "x-staff-pin": "1234" },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: itemId, isAvailable: updatedVal }),
       });
     } catch (e) {
@@ -1070,7 +1067,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     try {
       const res = await fetch("/api/menu", {
         method: "POST",
-        headers: { "Content-Type": "application/json", "x-staff-pin": "1234" },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(item),
       });
       if (res.ok) {
@@ -1100,7 +1097,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     try {
       await fetch("/api/menu", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json", "x-staff-pin": "1234" },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id, ...updates }),
       });
     } catch (e) {
@@ -1114,7 +1111,6 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     try {
       await fetch(`/api/menu?id=${encodeURIComponent(id)}`, {
         method: "DELETE",
-        headers: { "x-staff-pin": "1234" },
       });
     } catch (e) {
       console.warn("Failed deleting menu item via /api/menu:", e);
@@ -1154,7 +1150,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     await reorderMenuItems(newFullItems);
   };
 
-  // Category CRUD
+  // Category CRUD (persisted via authenticated /api/categories endpoint)
   const addCategory = async (category: Omit<Category, "id">): Promise<Category> => {
     const localId = `cat-${Date.now()}`;
     const newCategory: Category = {
@@ -1164,39 +1160,23 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     };
     setCategories((prev) => [...prev, newCategory]);
 
-    const supabase = getSupabaseBrowserClient();
-    if (supabase) {
-      try {
-        const { data, error } = await supabase
-          .from("menu_categories")
-          .insert({
-            name: category.name,
-            slug: category.slug,
-            description: category.description || null,
-            display_order: category.displayOrder ?? categories.length + 1,
-            is_active: true,
-          })
-          .select()
-          .single();
-
-        if (error) throw error;
-        if (data) {
-          const created: Category = {
-            id: data.id,
-            name: data.name,
-            slug: data.slug,
-            description: data.description || undefined,
-            icon: data.icon || undefined,
-            displayOrder: data.display_order ?? 0,
-          };
+    try {
+      const res = await fetch("/api/categories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(category),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.category) {
           setCategories((prev) =>
-            prev.map((c) => (c.id === localId ? created : c))
+            prev.map((c) => (c.id === localId ? data.category : c))
           );
-          return created;
+          return data.category;
         }
-      } catch (e) {
-        console.warn("Failed adding category to Supabase:", e);
       }
+    } catch (e) {
+      console.warn("Failed adding category via /api/categories:", e);
     }
     return newCategory;
   };
@@ -1206,32 +1186,26 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
       prev.map((cat) => (cat.id === id ? { ...cat, ...updates } : cat))
     );
 
-    const supabase = getSupabaseBrowserClient();
-    if (supabase && id.length === 36) {
-      try {
-        const payload: Record<string, unknown> = {};
-        if (updates.name !== undefined) payload.name = updates.name;
-        if (updates.slug !== undefined) payload.slug = updates.slug;
-        if (updates.description !== undefined) payload.description = updates.description;
-        if (updates.displayOrder !== undefined) payload.display_order = updates.displayOrder;
-
-        await supabase.from("menu_categories").update(payload).eq("id", id);
-      } catch (e) {
-        console.warn("Failed updating category in Supabase:", e);
-      }
+    try {
+      await fetch("/api/categories", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, ...updates }),
+      });
+    } catch (e) {
+      console.warn("Failed updating category via /api/categories:", e);
     }
   };
 
   const deleteCategory = async (id: string): Promise<void> => {
     setCategories((prev) => prev.filter((cat) => cat.id !== id));
 
-    const supabase = getSupabaseBrowserClient();
-    if (supabase && id.length === 36) {
-      try {
-        await supabase.from("menu_categories").delete().eq("id", id);
-      } catch (e) {
-        console.warn("Failed deleting category from Supabase:", e);
-      }
+    try {
+      await fetch(`/api/categories?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+    } catch (e) {
+      console.warn("Failed deleting category via /api/categories:", e);
     }
   };
 
@@ -1242,20 +1216,16 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     }));
     setCategories(updated);
 
-    const supabase = getSupabaseBrowserClient();
-    if (supabase) {
-      try {
-        for (const cat of updated) {
-          if (cat.id.length === 36) {
-            await supabase
-              .from("menu_categories")
-              .update({ display_order: cat.displayOrder })
-              .eq("id", cat.id);
-          }
-        }
-      } catch (e) {
-        console.warn("Failed updating categories order in Supabase:", e);
-      }
+    try {
+      await fetch("/api/categories", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          reorder: updated.map((cat) => ({ id: cat.id, displayOrder: cat.displayOrder })),
+        }),
+      });
+    } catch (e) {
+      console.warn("Failed updating categories order via /api/categories:", e);
     }
   };
 
@@ -1273,12 +1243,17 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     await reorderCategories(reordered);
   };
 
-  // Table management
+  // Table management (persisted via authenticated /api/tables endpoint)
   const updateTableCapacity = (tableNumber: TableNumber, capacity: number) => {
     setTableCapacities((prev) => ({
       ...prev,
       [tableNumber]: capacity,
     }));
+    fetch("/api/tables", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tableNumber, capacity }),
+    }).catch((e) => console.warn("Failed updating table capacity:", e));
   };
 
   const addTable = async (tableNum: string, capacity = 4): Promise<boolean> => {
@@ -1305,23 +1280,14 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
       [cleanName]: capacity,
     }));
 
-    const supabase = getSupabaseBrowserClient();
-    if (supabase) {
-      try {
-        const slug = cleanName.toLowerCase().replace(/\s+/g, "-");
-        await supabase.from("restaurant_tables").upsert(
-          {
-            table_number: cleanName,
-            qr_slug: slug,
-            capacity,
-            status: "available",
-            is_active: true,
-          },
-          { onConflict: "table_number" }
-        );
-      } catch (e) {
-        console.warn("Could not insert table into Supabase:", e);
-      }
+    try {
+      await fetch("/api/tables", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tableNumber: cleanName, capacity }),
+      });
+    } catch (e) {
+      console.warn("Could not insert table via /api/tables:", e);
     }
 
     toast.success(`${cleanName} added to dining floor!`);
@@ -1353,16 +1319,12 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
       setSelectedTable(updated[0] || null);
     }
 
-    const supabase = getSupabaseBrowserClient();
-    if (supabase) {
-      try {
-        await supabase
-          .from("restaurant_tables")
-          .update({ is_active: false })
-          .eq("table_number", tableNum);
-      } catch (e) {
-        console.warn("Could not deactivate table in Supabase:", e);
-      }
+    try {
+      await fetch(`/api/tables?tableNumber=${encodeURIComponent(tableNum)}`, {
+        method: "DELETE",
+      });
+    } catch (e) {
+      console.warn("Could not deactivate table via /api/tables:", e);
     }
 
     toast.success(`${tableNum} removed from dining floor.`);
@@ -1398,7 +1360,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     );
   };
 
-  // Admin Auth with Supabase Credentials (account & password)
+  // Admin Auth with Supabase Auth (HttpOnly cookie issued by /api/admin/login)
   const adminLoginWithCredentials = async (account: string, password: string) => {
     try {
       const res = await fetch("/api/admin/login", {
@@ -1412,29 +1374,20 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
         setIsAdminAuthenticated(true);
         setAdminRole(resolvedRole);
 
-        // Assign staff session representation
         if (resolvedRole === "kitchen") {
-          const chef = staff.find((s) => s.role === "Head Chef") || {
+          setCurrentStaff({
             id: "stf-kitchen",
             name: "Kitchen Display Station",
-            role: "Head Chef" as const,
-            phone: "+91 83878 98080",
-            pin: "8082",
-            status: "on_duty" as const,
+            role: "Head Chef",
+            phone: "",
+            pin: "",
+            status: "on_duty",
             joinedDate: "2024-01-01",
-          };
-          setCurrentStaff(chef);
+          });
         } else {
-          const manager = staff.find((s) => s.role === "Manager") || staff[0];
-          setCurrentStaff(manager);
+          setCurrentStaff(INITIAL_STAFF[0]);
         }
 
-        try {
-          localStorage.setItem(LOCAL_STORAGE_KEYS.ADMIN_AUTH, "true");
-          localStorage.setItem(LOCAL_STORAGE_KEYS.ADMIN_ROLE, resolvedRole);
-        } catch {
-          // ignore
-        }
         return { success: true, role: resolvedRole };
       }
       return { success: false, error: data?.error || "Invalid username or password." };
@@ -1444,28 +1397,18 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     }
   };
 
-  // Quick PIN clearance (staff PIN only; master login uses /api/admin/login)
-  const adminLogin = (pin: string) => {
-    const matchingStaff = staff.find((s) => s.pin === pin);
-    if (matchingStaff) {
-      setIsAdminAuthenticated(true);
-      setCurrentStaff(matchingStaff);
-      return true;
-    }
-    return false;
-  };
-
-  const adminLogout = () => {
+  const adminLogout = async () => {
     setIsAdminAuthenticated(false);
     setAdminRole(null);
     setCurrentStaff(null);
+    setOrders([]);
     try {
-      localStorage.removeItem(LOCAL_STORAGE_KEYS.ADMIN_AUTH);
-      localStorage.removeItem(LOCAL_STORAGE_KEYS.ADMIN_ROLE);
-      fetch("/api/admin/logout", { method: "POST" }).catch(() => null);
+      localStorage.removeItem("dropout_pos_admin_auth");
+      localStorage.removeItem("dropout_pos_admin_role");
+      await fetch("/api/admin/logout", { method: "POST" }).catch(() => null);
       const supabase = getSupabaseBrowserClient();
       if (supabase) {
-        supabase.auth.signOut().catch(() => null);
+        await supabase.auth.signOut().catch(() => null);
       }
     } catch {
       // ignore
@@ -1572,8 +1515,8 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
         deleteStaff,
         toggleStaffDuty,
         isAdminAuthenticated,
+        isAuthChecking,
         adminRole,
-        adminLogin,
         adminLoginWithCredentials,
         adminLogout,
         resetToDefaults,

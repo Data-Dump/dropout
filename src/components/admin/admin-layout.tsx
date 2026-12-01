@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import { useRouter } from "next/navigation";
 import { useRestaurant } from "@/lib/store/restaurant-store";
 import { TableState } from "@/types";
 import { normalizeOrderStatus } from "@/lib/utils";
@@ -53,6 +54,7 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 export function AdminLayout({ activeTab, onTabChange, children }: AdminLayoutProps) {
+  const router = useRouter();
   const { orders, tables, adminLogout, currentStaff, adminRole } = useRestaurant();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [currentTime, setCurrentTime] = useState("");
@@ -140,9 +142,10 @@ export function AdminLayout({ activeTab, onTabChange, children }: AdminLayoutPro
             </span>
           )}
           <button
-            onClick={() => {
-              adminLogout();
+            onClick={async () => {
+              await adminLogout();
               toast.info("Session locked");
+              router.refresh();
             }}
             className="p-2 rounded-lg text-muted-foreground hover:text-foreground"
             title="Lock Session"
@@ -279,9 +282,10 @@ export function AdminLayout({ activeTab, onTabChange, children }: AdminLayoutPro
               </Link>
 
               <button
-                onClick={() => {
-                  adminLogout();
+                onClick={async () => {
+                  await adminLogout();
                   toast.info("Session locked");
+                  router.refresh();
                 }}
                 className="h-8 px-2.5 rounded-lg border border-border text-muted-foreground hover:text-destructive hover:border-destructive/40 transition-colors"
                 title="Lock POS Session"

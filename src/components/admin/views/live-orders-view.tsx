@@ -68,11 +68,13 @@ export function LiveOrdersView() {
   const {
     orders,
     menuItems,
+    adminRole,
     updateOrderStatus,
     updatePaymentStatus,
     deleteOrder,
     clearAllOrders,
   } = useRestaurant();
+  const isSuperAdmin = adminRole === "superadmin";
   const [tabFilter, setTabFilter] = useState<"active" | "completed" | "all">("active");
   const [searchQuery, setSearchQuery] = useState("");
   const [soundEnabled, setSoundEnabled] = useState(true);
@@ -250,7 +252,7 @@ export function LiveOrdersView() {
             )}
           </div>
 
-          {orders.length > 0 && (
+          {isSuperAdmin && orders.length > 0 && (
             <button
               onClick={async () => {
                 if (confirm("Delete all current orders from queue and database?")) {
@@ -475,8 +477,8 @@ export function LiveOrdersView() {
 
                   {st !== "COMPLETED" && st !== "CANCELLED" && (
                     <div className="space-y-2 pt-1">
-                      {/* If Pay at counter is pending, show 1-click Mark Paid */}
-                      {!isPaid && (
+                      {/* If Pay at counter is pending, show 1-click Mark Paid (SuperAdmin only) */}
+                      {isSuperAdmin && !isPaid && (
                         <button
                           onClick={() => handleMarkPaid(ord.id)}
                           className="w-full min-h-[44px] py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-2xs transition-all active:scale-[0.98]"
@@ -496,28 +498,32 @@ export function LiveOrdersView() {
                           <span>Done & Served (Complete)</span>
                         </button>
 
-                        {/* Cancel Button */}
-                        <button
-                          onClick={() => handleCancelOrder(ord.id)}
-                          className="min-h-[44px] px-3.5 py-2 rounded-xl border border-destructive/30 text-destructive hover:bg-destructive/10 font-bold text-xs flex items-center justify-center gap-1 transition-all active:scale-95"
-                          title="Cancel Order"
-                        >
-                          <XCircle className="h-4 w-4" />
-                        </button>
+                        {isSuperAdmin && (
+                          <>
+                            {/* Cancel Button */}
+                            <button
+                              onClick={() => handleCancelOrder(ord.id)}
+                              className="min-h-[44px] px-3.5 py-2 rounded-xl border border-destructive/30 text-destructive hover:bg-destructive/10 font-bold text-xs flex items-center justify-center gap-1 transition-all active:scale-95"
+                              title="Cancel Order"
+                            >
+                              <XCircle className="h-4 w-4" />
+                            </button>
 
-                        {/* Direct Delete Button */}
-                        <button
-                          onClick={async () => {
-                            if (confirm(`Permanently delete order ${ord.orderNumber}?`)) {
-                              await deleteOrder(ord.id);
-                              toast.success(`Order ${ord.orderNumber} deleted.`);
-                            }
-                          }}
-                          className="min-h-[44px] px-3 py-2 rounded-xl border border-border text-muted-foreground hover:bg-destructive/10 hover:text-destructive font-bold text-xs flex items-center justify-center gap-1 transition-all active:scale-95"
-                          title="Permanently Delete Order"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                            {/* Direct Delete Button */}
+                            <button
+                              onClick={async () => {
+                                if (confirm(`Permanently delete order ${ord.orderNumber}?`)) {
+                                  await deleteOrder(ord.id);
+                                  toast.success(`Order ${ord.orderNumber} deleted.`);
+                                }
+                              }}
+                              className="min-h-[44px] px-3 py-2 rounded-xl border border-border text-muted-foreground hover:bg-destructive/10 hover:text-destructive font-bold text-xs flex items-center justify-center gap-1 transition-all active:scale-95"
+                              title="Permanently Delete Order"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
                   )}

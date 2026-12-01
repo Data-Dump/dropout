@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 
 export const STAFF_SESSION_COOKIE = "dropout_staff_session";
@@ -89,7 +90,7 @@ export function getStaffSessionFromRequest(req: NextRequest): StaffSessionPayloa
   const verified = verifyStaffSessionToken(token);
   if (verified) return verified;
 
-  // Check Authorization Bearer header
+  // Check Authorization Bearer header for signed session tokens
   const authHeader = req.headers.get("authorization");
   if (authHeader?.startsWith("Bearer ")) {
     const bearerToken = authHeader.slice(7).trim();
@@ -97,19 +98,17 @@ export function getStaffSessionFromRequest(req: NextRequest): StaffSessionPayloa
     if (bearerVerified) return bearerVerified;
   }
 
-  // Check admin/staff PIN header for direct verified POS internal calls
-  const staffPin = (req.headers.get("x-staff-pin") || req.headers.get("x-admin-pin") || "").trim();
-  const adminPin = (process.env.NEXT_PUBLIC_ADMIN_PIN || "1234").trim();
-  const superPassword = (process.env.SUPERADMIN_PASSWORD || "Admin@8081").trim();
-  if (staffPin && (staffPin === adminPin || staffPin === superPassword)) {
-    return {
-      role: "superadmin",
-      email: "superadmin@dropoutcafe.in",
-      exp: Math.floor(Date.now() / 1000) + 3600 * 24,
-    };
-  }
-
   return null;
+}
+
+export function getStaffSessionFromCookies(): StaffSessionPayload | null {
+  try {
+    const cookieStore = cookies();
+    const token = cookieStore.get(STAFF_SESSION_COOKIE)?.value;
+    return verifyStaffSessionToken(token);
+  } catch {
+    return null;
+  }
 }
 
 export function attachStaffSessionCookie(res: NextResponse, token: string): void {

@@ -91,9 +91,7 @@ export function PaymentsView() {
   const fetchPayments = useCallback(async () => {
     try {
       setIsRefreshing(true);
-      const res = await fetch("/api/payments", {
-        headers: { "x-staff-pin": "1234" },
-      });
+      const res = await fetch("/api/payments", { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data?.payments)) {
@@ -348,7 +346,7 @@ export function PaymentsView() {
       try {
         await fetch("/api/payments", {
           method: "PATCH",
-          headers: { "Content-Type": "application/json", "x-staff-pin": "1234" },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ orderId, status }),
         });
       } catch {
@@ -369,7 +367,7 @@ export function PaymentsView() {
         try {
           await fetch("/api/payments", {
             method: "PATCH",
-            headers: { "Content-Type": "application/json", "x-staff-pin": "1234" },
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ orderId: id, status }),
           });
         } catch {
@@ -410,7 +408,7 @@ export function PaymentsView() {
           try {
             await fetch("/api/payments", {
               method: "PATCH",
-              headers: { "Content-Type": "application/json", "x-staff-pin": "1234" },
+              headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ orderId, status: "PAID" }),
             });
           } catch {
@@ -575,7 +573,6 @@ export function PaymentsView() {
                 try {
                   const delRes = await fetch("/api/payments", {
                     method: "DELETE",
-                    headers: { "x-staff-pin": "1234" },
                   });
                   if (delRes.ok) {
                     toast.success("Database ledger purged successfully!");

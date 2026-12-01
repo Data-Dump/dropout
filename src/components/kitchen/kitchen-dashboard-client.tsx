@@ -1,59 +1,71 @@
 "use client";
 
-import React, { useState, useMemo, useEffect, useRef } from "react";
+import React, { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { Navbar } from "@/components/common/navbar";
 import { AdminAuthGate } from "@/components/admin/admin-auth-gate";
 import { OrderTicketCard } from "@/components/kitchen/order-ticket-card";
 import { useRestaurant } from "@/lib/store/restaurant-store";
+import { MOCK_MENU_ITEMS } from "@/lib/data/mock-menu";
 import { OrderStatus } from "@/types";
 import { normalizeOrderStatus } from "@/lib/utils";
-import { playNewOrderChime } from "@/lib/audio";
+import { playNewOrderChime, stopNewOrderChime, unlockAudioContext } from "@/lib/audio";
 import {
   CheckCircle2,
   Volume2,
   VolumeX,
-  Maximize2,
-  Minimize2,
-  Clock,
-  Radio,
-  Moon,
-  Sun,
-  BellRing,
   LogOut,
 } from "lucide-react";
 import { toast } from "sonner";
 
 export function KitchenDashboardClient() {
   const router = useRouter();
-  const { orders, updateOrderStatus, isAdminAuthenticated, isAuthChecking, adminLogout } = useRestaurant();
+  const {
+    orders,
+    menuItems,
+    updateOrderStatus,
+    isAdminAuthenticated,
+    isAuthChecking,
+    adminLogout,
+  } = useRestaurant();
+
   const [filter, setFilter] = useState<"all_active" | "received" | "preparing" | "ready" | "history">("all_active");
   const [soundEnabled, setSoundEnabled] = useState(true);
-  const [isDarkTheme, setIsDarkTheme] = useState(true);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const [currentTime, setCurrentTime] = useState("");
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const knownOrderIdsRef = useRef<Set<string>>(new Set());
   const isInitialMount = useRef(true);
 
+  // Shared 30s clock tick for all cards (avoids per-card timers)
   useEffect(() => {
-    const updateClock = () => {
-      const now = new Date();
-      setCurrentTime(
-        now.toLocaleTimeString("en-IN", {
-          hour: "2-digit",
-          minute: "2-digit",
-          second: "2-digit",
-          hour12: true,
-        })
-      );
-    };
-    updateClock();
-    const interval = setInterval(updateClock, 1000);
+    const interval = setInterval(() => {
+      setNowMs(Date.now());
+    }, 30000);
     return () => clearInterval(interval);
   }, []);
 
+  // Pre-index combo contents once instead of searching menu items inside every card row
+  const comboLookup = useMemo(() => {
+    const map = new Map<string, string[]>();
+    const addSource = (items: typeof menuItems) => {
+      for (const m of items) {
+        const combo =
+          m.comboIncludes ||
+          (m.description?.includes("+")
+            ? m.description.split("+").map((s) => s.trim()).filter(Boolean)
+            : undefined);
+        if (combo && combo.length > 0) {
+          map.set(m.id, combo);
+          map.set(m.name.trim().toLowerCase(), combo);
+        }
+      }
+    };
+    addSource(MOCK_MENU_ITEMS);
+    addSource(menuItems);
+    return map;
+  }, [menuItems]);
+
+  // Monitor incoming new orders for sound alert
   useEffect(() => {
     const currentOrderIds = new Set(orders.map((o) => o.id));
 
@@ -69,37 +81,10 @@ export function KitchenDashboardClient() {
 
     if (newlyArrivedOrders.length > 0 && soundEnabled) {
       playNewOrderChime();
-      const first = newlyArrivedOrders[0];
-      toast.info(`🔔 New Order from ${first.tableNumber} (${first.orderNumber})!`, {
-        duration: 4000,
-      });
     }
 
     knownOrderIdsRef.current = currentOrderIds;
   }, [orders, soundEnabled]);
-
-  const toggleFullscreen = async () => {
-    try {
-      if (!document.fullscreenElement) {
-        await document.documentElement.requestFullscreen();
-        setIsFullscreen(true);
-      } else {
-        await document.exitFullscreen();
-        setIsFullscreen(false);
-      }
-    } catch (err) {
-      console.warn("Fullscreen toggle error:", err);
-      toast.error("Fullscreen mode not permitted by browser");
-    }
-  };
-
-  useEffect(() => {
-    const onFullscreenChange = () => {
-      setIsFullscreen(!!document.fullscreenElement);
-    };
-    document.addEventListener("fullscreenchange", onFullscreenChange);
-    return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
-  }, []);
 
   const displayedOrders = useMemo(() => {
     return orders.filter((o) => {
@@ -121,54 +106,51 @@ export function KitchenDashboardClient() {
   }, [orders, filter]);
 
   const counts = useMemo(() => {
-    return {
-      all_active: orders.filter((o) => {
-        const st = normalizeOrderStatus(o.status);
-        return st === "NEW" || st === "ACCEPTED" || st === "PREPARING" || st === "READY";
-      }).length,
-      received: orders.filter((o) => {
-        const st = normalizeOrderStatus(o.status);
-        return st === "NEW" || st === "ACCEPTED";
-      }).length,
-      preparing: orders.filter((o) => normalizeOrderStatus(o.status) === "PREPARING").length,
-      ready: orders.filter((o) => normalizeOrderStatus(o.status) === "READY").length,
-      history: orders.filter((o) => {
-        const st = normalizeOrderStatus(o.status);
-        return st === "SERVED" || st === "COMPLETED";
-      }).length,
-    };
+    let allActive = 0;
+    let received = 0;
+    let preparing = 0;
+    let ready = 0;
+    let history = 0;
+
+    for (const o of orders) {
+      const st = normalizeOrderStatus(o.status);
+      if (st === "NEW" || st === "ACCEPTED") {
+        allActive++;
+        received++;
+      } else if (st === "PREPARING") {
+        allActive++;
+        preparing++;
+      } else if (st === "READY") {
+        allActive++;
+        ready++;
+      } else if (st === "SERVED" || st === "COMPLETED") {
+        history++;
+      }
+    }
+
+    return { all_active: allActive, received, preparing, ready, history };
   }, [orders]);
 
-  const handleUpdateStatus = (orderId: string, status: OrderStatus) => {
-    updateOrderStatus(orderId, status);
-    toast.success(`Ticket updated to "${status}" — synced with customer tracker`);
-  };
-
-  const handleTestChime = () => {
-    playNewOrderChime();
-    toast.info("Kitchen order chime played");
-  };
+  const handleUpdateStatus = useCallback(
+    (orderId: string, status: OrderStatus) => {
+      unlockAudioContext();
+      stopNewOrderChime();
+      updateOrderStatus(orderId, status);
+    },
+    [updateOrderStatus]
+  );
 
   if (!isAuthChecking && !isAdminAuthenticated) {
     return <AdminAuthGate defaultRole="Kitchen" />;
   }
 
   return (
-    <div
-      className={`min-h-screen flex flex-col transition-colors duration-200 ${
-        isDarkTheme ? "bg-[#0F0D0B] text-stone-100" : "bg-[#FAF8F5] text-stone-900"
-      }`}
-    >
-      {!isFullscreen && <Navbar />}
-
-      <header
-        className={`border-b py-3 px-4 sm:px-6 sticky top-0 z-40 backdrop-blur ${
-          isDarkTheme ? "bg-[#181513]/95 border-stone-800" : "bg-card/95 border-border/80"
-        }`}
-      >
-        <div className="container max-w-7xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl overflow-hidden bg-white shadow-md border border-border/70 p-1">
+    <div className="min-h-screen flex flex-col bg-[#FAF8F5] text-stone-900">
+      {/* Clean Bright Kitchen Header */}
+      <header className="border-b border-stone-200 bg-white py-3 px-4 sm:px-6 sticky top-0 z-40 shadow-2xs">
+        <div className="container max-w-7xl mx-auto flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl overflow-hidden bg-white border border-stone-200 p-1">
               <Image
                 src="/logo.png"
                 alt="DROPOUT Cafe"
@@ -177,224 +159,162 @@ export function KitchenDashboardClient() {
                 className="h-full w-full object-contain"
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h1 className="text-xl font-black tracking-tight">
-                  Kitchen Display System (KDS)
+                <h1 className="text-lg sm:text-xl font-black tracking-tight text-stone-900 truncate">
+                  Kitchen Orders
                 </h1>
-                <span className="flex items-center gap-1 text-[11px] font-bold text-emerald-500 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
-                  <Radio className="h-3 w-3 animate-pulse" />
-                  <span>Live Feed</span>
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200 shrink-0">
+                  <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                  Live
                 </span>
               </div>
-              <p className="text-xs text-muted-foreground">
-                DROPOUT Cafe Live Kitchen Ticket Stream
+              <p className="text-xs text-stone-500 font-medium hidden sm:block">
+                Tap buttons on each order card as you cook and serve
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
-            <div
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-mono font-bold border ${
-                isDarkTheme ? "bg-stone-900 border-stone-800 text-stone-300" : "bg-secondary border-border text-foreground"
-              }`}
-            >
-              <Clock className="h-3.5 w-3.5 text-primary" />
-              <span>{currentTime || "12:00:00 PM"}</span>
-            </div>
-
+          <div className="flex items-center gap-2 shrink-0">
             <button
-              onClick={() => setIsDarkTheme((v) => !v)}
-              className={`flex items-center gap-1 px-3 py-1.5 rounded-xl border text-xs font-bold transition-colors ${
-                isDarkTheme
-                  ? "bg-stone-900 border-stone-700 text-amber-400 hover:bg-stone-800"
-                  : "bg-secondary border-border text-foreground hover:bg-muted"
-              }`}
-              title="Toggle Kitchen High Contrast Mode"
-            >
-              {isDarkTheme ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-              <span className="hidden sm:inline">{isDarkTheme ? "Day Mode" : "Dark KDS"}</span>
-            </button>
-
-            <button
+              type="button"
               onClick={() => {
-                setSoundEnabled((v) => !v);
-                toast.info(soundEnabled ? "Audio chime muted" : "Audio chime active for new orders");
+                unlockAudioContext();
+                const next = !soundEnabled;
+                setSoundEnabled(next);
+                if (next) {
+                  playNewOrderChime();
+                  toast.success("Order bell ON");
+                } else {
+                  stopNewOrderChime();
+                  toast.info("Order bell muted");
+                }
               }}
-              className={`flex items-center gap-1 px-3 py-1.5 rounded-xl border text-xs font-bold transition-colors ${
+              className={`min-h-[44px] flex items-center gap-1.5 px-3.5 rounded-xl border text-xs sm:text-sm font-black touch-manipulation ${
                 soundEnabled
-                  ? "bg-emerald-600/10 border-emerald-500/30 text-emerald-500 hover:bg-emerald-600/20"
-                  : isDarkTheme
-                  ? "bg-stone-900 border-stone-800 text-stone-500"
-                  : "bg-secondary border-border text-muted-foreground"
+                  ? "bg-emerald-50 border-emerald-300 text-emerald-800"
+                  : "bg-stone-100 border-stone-300 text-stone-600"
               }`}
-              title="Audio Chime"
             >
               {soundEnabled ? (
                 <>
-                  <Volume2 className="h-3.5 w-3.5 text-emerald-500" />
-                  <span className="hidden sm:inline">Chime On</span>
+                  <Volume2 className="h-4 w-4 text-emerald-600" />
+                  <span>Bell On</span>
                 </>
               ) : (
                 <>
-                  <VolumeX className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Muted</span>
+                  <VolumeX className="h-4 w-4" />
+                  <span>Muted</span>
                 </>
               )}
             </button>
 
             <button
-              onClick={handleTestChime}
-              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition-colors ${
-                isDarkTheme ? "bg-stone-900 border-stone-800 text-stone-300 hover:bg-stone-800" : "bg-card border-border text-foreground hover:bg-muted"
-              }`}
-              title="Sound Check: Verify Kitchen Speaker"
-            >
-              <BellRing className="h-3.5 w-3.5 text-amber-500" />
-              <span className="hidden md:inline">Sound Check</span>
-            </button>
-
-            <button
-              onClick={toggleFullscreen}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-black transition-colors ${
-                isFullscreen
-                  ? "bg-primary text-primary-foreground border-primary"
-                  : isDarkTheme
-                  ? "bg-stone-900 border-stone-800 text-stone-200 hover:bg-stone-800"
-                  : "bg-card border-border text-foreground hover:bg-muted"
-              }`}
-              title={isFullscreen ? "Exit Fullscreen" : "Enter Fullscreen KDS"}
-            >
-              {isFullscreen ? (
-                <>
-                  <Minimize2 className="h-3.5 w-3.5" />
-                  <span>Exit Full</span>
-                </>
-              ) : (
-                <>
-                  <Maximize2 className="h-3.5 w-3.5" />
-                  <span>Full Screen</span>
-                </>
-              )}
-            </button>
-
-            <button
+              type="button"
               onClick={async () => {
+                stopNewOrderChime();
                 await adminLogout();
-                toast.info("Kitchen session locked");
+                toast.info("Kitchen locked");
                 router.refresh();
               }}
-              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition-colors ${
-                isDarkTheme ? "bg-stone-900 border-stone-800 text-rose-400 hover:bg-stone-800" : "bg-card border-border text-rose-600 hover:bg-rose-50"
-              }`}
-              title="Lock Kitchen Display"
+              className="min-h-[44px] flex items-center gap-1.5 px-3.5 rounded-xl border border-stone-300 bg-white hover:bg-rose-50 text-rose-700 text-xs sm:text-sm font-black touch-manipulation"
+              title="Lock Kitchen Screen"
             >
-              <LogOut className="h-3.5 w-3.5" />
+              <LogOut className="h-4 w-4" />
               <span className="hidden sm:inline">Lock</span>
             </button>
           </div>
         </div>
       </header>
 
-      <section
-        className={`border-b py-2.5 px-4 sm:px-6 sticky ${
-          isFullscreen ? "top-14" : "top-14 sm:top-16"
-        } z-30 backdrop-blur ${
-          isDarkTheme ? "bg-[#181513]/95 border-stone-800" : "bg-[#FAF8F5]/95 border-border/70"
-        }`}
-      >
-        <div className="container max-w-7xl flex items-center gap-2 overflow-x-auto no-scrollbar">
+      {/* Large Thumb-Friendly Filter Tabs */}
+      <section className="border-b border-stone-200 bg-white/95 py-2.5 px-4 sm:px-6 sticky top-[69px] z-30">
+        <div className="container max-w-7xl mx-auto flex items-center gap-2 overflow-x-auto no-scrollbar">
           <button
+            type="button"
             onClick={() => setFilter("all_active")}
-            className={`shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 ${
+            className={`min-h-[44px] shrink-0 px-4 rounded-xl text-sm font-black flex items-center gap-2 touch-manipulation ${
               filter === "all_active"
-                ? "bg-amber-600 text-white shadow-xs"
-                : isDarkTheme
-                ? "bg-stone-900 text-stone-400 hover:text-stone-200 border border-stone-800"
-                : "bg-secondary text-muted-foreground hover:text-foreground"
+                ? "bg-stone-900 text-white shadow-xs"
+                : "bg-stone-100 text-stone-700 hover:bg-stone-200"
             }`}
           >
-            <span>All Active</span>
-            <span className="px-1.5 py-0.2 rounded-full bg-black/30 text-white text-[10px]">
+            <span>Active</span>
+            <span className="px-2 py-0.5 rounded-full bg-amber-500 text-stone-950 text-xs font-black">
               {counts.all_active}
             </span>
           </button>
 
           <button
+            type="button"
             onClick={() => setFilter("received")}
-            className={`shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 ${
+            className={`min-h-[44px] shrink-0 px-4 rounded-xl text-sm font-black flex items-center gap-2 touch-manipulation ${
               filter === "received"
                 ? "bg-amber-500 text-stone-950 shadow-xs"
-                : isDarkTheme
-                ? "bg-stone-900 text-stone-400 hover:text-stone-200 border border-stone-800"
-                : "bg-secondary text-muted-foreground hover:text-foreground"
+                : "bg-stone-100 text-stone-700 hover:bg-stone-200"
             }`}
           >
-            <span>New Orders</span>
-            <span className="px-1.5 py-0.2 rounded-full bg-black/20 text-[10px]">
+            <span>New</span>
+            <span className="px-2 py-0.5 rounded-full bg-black/15 text-xs font-black">
               {counts.received}
             </span>
           </button>
 
           <button
+            type="button"
             onClick={() => setFilter("preparing")}
-            className={`shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 ${
+            className={`min-h-[44px] shrink-0 px-4 rounded-xl text-sm font-black flex items-center gap-2 touch-manipulation ${
               filter === "preparing"
-                ? "bg-amber-700 text-white shadow-xs"
-                : isDarkTheme
-                ? "bg-stone-900 text-stone-400 hover:text-stone-200 border border-stone-800"
-                : "bg-secondary text-muted-foreground hover:text-foreground"
+                ? "bg-orange-600 text-white shadow-xs"
+                : "bg-stone-100 text-stone-700 hover:bg-stone-200"
             }`}
           >
-            <span>In Cooking</span>
-            <span className="px-1.5 py-0.2 rounded-full bg-black/20 text-[10px]">
+            <span>Cooking</span>
+            <span className="px-2 py-0.5 rounded-full bg-black/15 text-xs font-black">
               {counts.preparing}
             </span>
           </button>
 
           <button
+            type="button"
             onClick={() => setFilter("ready")}
-            className={`shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 ${
+            className={`min-h-[44px] shrink-0 px-4 rounded-xl text-sm font-black flex items-center gap-2 touch-manipulation ${
               filter === "ready"
                 ? "bg-emerald-600 text-white shadow-xs"
-                : isDarkTheme
-                ? "bg-stone-900 text-stone-400 hover:text-stone-200 border border-stone-800"
-                : "bg-secondary text-muted-foreground hover:text-foreground"
+                : "bg-stone-100 text-stone-700 hover:bg-stone-200"
             }`}
           >
-            <span>Ready for Service</span>
-            <span className="px-1.5 py-0.2 rounded-full bg-black/20 text-[10px]">
+            <span>Ready</span>
+            <span className="px-2 py-0.5 rounded-full bg-black/15 text-xs font-black">
               {counts.ready}
             </span>
           </button>
 
           <button
+            type="button"
             onClick={() => setFilter("history")}
-            className={`shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 ${
+            className={`min-h-[44px] shrink-0 px-4 rounded-xl text-sm font-black flex items-center gap-2 touch-manipulation ${
               filter === "history"
                 ? "bg-stone-700 text-white shadow-xs"
-                : isDarkTheme
-                ? "bg-stone-900 text-stone-400 hover:text-stone-200 border border-stone-800"
-                : "bg-secondary text-muted-foreground hover:text-foreground"
+                : "bg-stone-100 text-stone-700 hover:bg-stone-200"
             }`}
           >
-            <span>Delivered / History</span>
-            <span className="text-[10px] text-muted-foreground">({counts.history})</span>
+            <span>Done</span>
+            <span className="text-xs font-bold opacity-80">({counts.history})</span>
           </button>
         </div>
       </section>
 
-      <main className="container max-w-7xl px-4 sm:px-6 py-6 flex-1">
+      {/* Orders Grid */}
+      <main className="container max-w-7xl mx-auto px-4 sm:px-6 py-5 flex-1">
         {displayedOrders.length === 0 ? (
-          <div className="py-24 text-center space-y-3">
-            <div className={`mx-auto h-14 w-14 rounded-full flex items-center justify-center ${
-              isDarkTheme ? "bg-stone-900 text-emerald-400" : "bg-secondary text-emerald-600"
-            }`}>
-              <CheckCircle2 className="h-7 w-7" />
+          <div className="py-20 text-center space-y-3">
+            <div className="mx-auto h-16 w-16 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center">
+              <CheckCircle2 className="h-8 w-8" />
             </div>
-            <h3 className="font-black text-lg">Kitchen Board Clean!</h3>
-            <p className="text-xs text-muted-foreground max-w-sm mx-auto">
-              No orders are currently waiting in this filter. As soon as guests scan and place an order, tickets appear here in real time with an audio chime.
+            <h3 className="font-black text-xl text-stone-900">No Pending Orders</h3>
+            <p className="text-sm text-stone-500 max-w-sm mx-auto">
+              New orders will appear here automatically with a bell sound.
             </p>
           </div>
         ) : (
@@ -404,7 +324,8 @@ export function KitchenDashboardClient() {
                 key={order.id}
                 order={order}
                 onUpdateStatus={handleUpdateStatus}
-                isDarkTheme={isDarkTheme}
+                comboLookup={comboLookup}
+                nowMs={nowMs}
               />
             ))}
           </div>

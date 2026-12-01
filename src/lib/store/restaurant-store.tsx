@@ -168,6 +168,11 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
   const isAdminAuthenticatedRef = useRef<boolean>(false);
   const knownOrderIdsRef = useRef<Set<string>>(new Set());
   const isInitialOrderSyncRef = useRef<boolean>(true);
+  const isSyncingOrdersRef = useRef<boolean>(false);
+  const lastOrdersSignatureRef = useRef<string>("");
+  const pendingOrderMutationsRef = useRef<
+    Map<string, { status?: OrderStatus; paymentStatus?: PaymentStatus; expiresAt: number }>
+  >(new Map());
 
   useEffect(() => {
     isAdminAuthenticatedRef.current = isAdminAuthenticated;
@@ -547,6 +552,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     };
 
     const syncOrders = async (isBackgroundPoll = false) => {
+      if (isSyncingOrdersRef.current) return;
       try {
         const isStaffRoute =
           typeof window !== "undefined" &&
@@ -557,6 +563,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
           return;
         }
 
+        isSyncingOrdersRef.current = true;
         const ordersRes = await fetch("/api/orders", { cache: "no-store" });
         if (ordersRes.status === 401) {
           if (isMounted) {
@@ -569,25 +576,47 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
         if (ordersRes.ok) {
           const ordersJson = await ordersRes.json();
           if (isMounted && Array.isArray(ordersJson?.orders)) {
-            const fetchedOrders: Order[] = ordersJson.orders;
+            const nowMs = Date.now();
+            const rawFetched: Order[] = ordersJson.orders;
+
+            // Preserve in-flight optimistic status/payment updates so background polls never revert button clicks
+            const mergedOrders: Order[] = rawFetched.map((ord) => {
+              const pending =
+                pendingOrderMutationsRef.current.get(ord.id) ||
+                pendingOrderMutationsRef.current.get(ord.orderNumber);
+
+              if (!pending) return ord;
+              if (nowMs > pending.expiresAt) {
+                pendingOrderMutationsRef.current.delete(ord.id);
+                pendingOrderMutationsRef.current.delete(ord.orderNumber);
+                return ord;
+              }
+
+              const serverMatchesStatus = !pending.status || ord.status === pending.status;
+              const serverMatchesPayment = !pending.paymentStatus || ord.paymentStatus === pending.paymentStatus;
+
+              if (serverMatchesStatus && serverMatchesPayment) {
+                pendingOrderMutationsRef.current.delete(ord.id);
+                pendingOrderMutationsRef.current.delete(ord.orderNumber);
+                return ord;
+              }
+
+              return {
+                ...ord,
+                status: pending.status || ord.status,
+                paymentStatus: pending.paymentStatus || ord.paymentStatus,
+              };
+            });
 
             // Detect new orders that arrived after initial load
             if (!isInitialOrderSyncRef.current) {
-              const isStaffRoute =
-                typeof window !== "undefined" &&
-                (window.location.pathname.startsWith("/kitchen") ||
-                  window.location.pathname.startsWith("/admin"));
-
-              const newlyArrived = fetchedOrders.filter(
+              const newlyArrived = mergedOrders.filter(
                 (o) =>
                   !knownOrderIdsRef.current.has(o.id) &&
                   (normalizeOrderStatus(o.status) === "NEW" || normalizeOrderStatus(o.status) === "ACCEPTED")
               );
 
-              // ONLY ring chime and show incoming order toast on staff routes (/kitchen, /admin)
-              // Customers on menu, table or order pages will NEVER be disturbed
               if (newlyArrived.length > 0 && isStaffRoute) {
-                // Play melodic harmonic restaurant chime for kitchen/admin staff
                 playNewOrderChime();
 
                 const firstOrder = newlyArrived[0];
@@ -596,22 +625,22 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
                   .slice(0, 2)
                   .join(", ");
 
-                toast.info(`🔔 New Order from ${firstOrder.tableNumber}! (${firstOrder.orderNumber})`, {
-                  description: `${itemsSummary}${firstOrder.items.length > 2 ? " + more" : ""} • ₹${firstOrder.total}`,
-                  duration: 6000,
+                toast.info(`New Order: ${firstOrder.tableNumber} (${firstOrder.orderNumber})`, {
+                  description: `${itemsSummary}${firstOrder.items.length > 2 ? " + more" : ""}`,
+                  duration: 5000,
                 });
               }
             }
 
-            // Update known orders set
-            knownOrderIdsRef.current = new Set(fetchedOrders.map((o) => o.id));
-            isInitialOrderSyncRef.current = false;
+            knownOrderIdsRef.current = new Set(mergedOrders.map((o) => o.id));
+            const nextSignature = mergedOrders
+              .map((o) => `${o.id}:${o.status}:${o.paymentStatus}:${o.items.length}`)
+              .join("|");
 
-            setOrders(fetchedOrders);
-            try {
-              localStorage.setItem(LOCAL_STORAGE_KEYS.ORDERS, JSON.stringify(fetchedOrders));
-            } catch {
-              // ignore
+            if (isInitialOrderSyncRef.current || nextSignature !== lastOrdersSignatureRef.current) {
+              isInitialOrderSyncRef.current = false;
+              lastOrdersSignatureRef.current = nextSignature;
+              setOrders(mergedOrders);
             }
           }
         }
@@ -619,6 +648,8 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
         if (!isBackgroundPoll) {
           console.warn("Orders sync skipped:", err);
         }
+      } finally {
+        isSyncingOrdersRef.current = false;
       }
     };
 
@@ -628,11 +659,10 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     syncMenuItems();
     syncOrders();
 
-    // 1. High-frequency background polling every 2.5 seconds
-    // Guarantees orders pop up automatically in kitchen without needing website refresh
+    // Background polling every 4 seconds (Realtime & focus handle instant updates)
     const pollingTimer = setInterval(() => {
       syncOrders(true);
-    }, 2500);
+    }, 4000);
 
     // 2. Immediate sync on window focus and tab visibility change
     const handleVisibilitySync = () => {
@@ -1029,45 +1059,75 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
 
   const updateOrderStatus = async (orderId: string, status: OrderStatus) => {
     const canonicalStatus = normalizeOrderStatus(status);
+    const prevPending = pendingOrderMutationsRef.current.get(orderId);
+    pendingOrderMutationsRef.current.set(orderId, {
+      ...prevPending,
+      status: canonicalStatus,
+      expiresAt: Date.now() + 8000,
+    });
 
-    // Optimistic local update
-    setOrders((prev) =>
-      prev.map((ord) =>
+    // Optimistic local update (instant 0ms UI response)
+    setOrders((prev) => {
+      const next = prev.map((ord) =>
         ord.id === orderId || ord.orderNumber === orderId
           ? { ...ord, status: canonicalStatus, updatedAt: new Date().toISOString() }
           : ord
-      )
-    );
+      );
+      lastOrdersSignatureRef.current = next
+        .map((o) => `${o.id}:${o.status}:${o.paymentStatus}:${o.items.length}`)
+        .join("|");
+      return next;
+    });
 
     try {
-      await fetch("/api/orders", {
+      const res = await fetch("/api/orders", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ orderId, status: canonicalStatus }),
       });
+      if (!res.ok) {
+        pendingOrderMutationsRef.current.delete(orderId);
+        toast.error("Could not update order status. Please try again.");
+      }
     } catch (err) {
+      pendingOrderMutationsRef.current.delete(orderId);
       console.warn("API order status update warning:", err);
     }
   };
 
   const updatePaymentStatus = async (orderId: string, paymentStatus: PaymentStatus) => {
     const canonicalPaymentStatus = normalizePaymentStatus(paymentStatus);
+    const prevPending = pendingOrderMutationsRef.current.get(orderId);
+    pendingOrderMutationsRef.current.set(orderId, {
+      ...prevPending,
+      paymentStatus: canonicalPaymentStatus,
+      expiresAt: Date.now() + 8000,
+    });
 
-    setOrders((prev) =>
-      prev.map((ord) =>
+    setOrders((prev) => {
+      const next = prev.map((ord) =>
         ord.id === orderId || ord.orderNumber === orderId
           ? { ...ord, paymentStatus: canonicalPaymentStatus, updatedAt: new Date().toISOString() }
           : ord
-      )
-    );
+      );
+      lastOrdersSignatureRef.current = next
+        .map((o) => `${o.id}:${o.status}:${o.paymentStatus}:${o.items.length}`)
+        .join("|");
+      return next;
+    });
 
     try {
-      await fetch("/api/orders", {
+      const res = await fetch("/api/orders", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ orderId, paymentStatus: canonicalPaymentStatus }),
       });
+      if (!res.ok) {
+        pendingOrderMutationsRef.current.delete(orderId);
+        toast.error("Could not update payment status.");
+      }
     } catch (err) {
+      pendingOrderMutationsRef.current.delete(orderId);
       console.warn("API payment status update warning:", err);
     }
   };

@@ -1,49 +1,40 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { Order, OrderStatus } from "@/types";
-import { formatCurrency, normalizeOrderStatus } from "@/lib/utils";
+import { normalizeOrderStatus } from "@/lib/utils";
 import { DietBadge } from "@/components/ui/diet-badge";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { useRestaurant } from "@/lib/store/restaurant-store";
-import { MOCK_MENU_ITEMS } from "@/lib/data/mock-menu";
 import {
   Clock,
   ChefHat,
-  CheckCircle,
+  CheckCircle2,
   Bell,
-  ArrowRight,
   AlertTriangle,
   Check,
   CheckSquare,
   Square,
-  Sparkles,
   Layers,
+  Package,
 } from "lucide-react";
 
 interface OrderTicketCardProps {
   order: Order;
   onUpdateStatus: (orderId: string, status: OrderStatus) => void;
-  isDarkTheme?: boolean;
+  comboLookup: Map<string, string[]>;
+  nowMs: number;
 }
 
-export function OrderTicketCard({ order, onUpdateStatus, isDarkTheme = false }: OrderTicketCardProps) {
-  const { menuItems } = useRestaurant();
+export const OrderTicketCard = React.memo(function OrderTicketCard({
+  order,
+  onUpdateStatus,
+  comboLookup,
+  nowMs,
+}: OrderTicketCardProps) {
   const status = normalizeOrderStatus(order.status);
   const [checkedItemIds, setCheckedItemIds] = useState<Set<string>>(new Set());
-  const [now, setNow] = useState(Date.now());
-
-  // Update elapsed timer periodically
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 10000);
-    return () => clearInterval(timer);
-  }, []);
 
   const createdTime = new Date(order.createdAt).getTime();
-  const elapsedSeconds = Math.max(0, Math.floor((now - createdTime) / 1000));
-  const elapsedMinutes = Math.floor(elapsedSeconds / 60);
-
+  const elapsedMinutes = Math.max(0, Math.floor((nowMs - createdTime) / 60000));
   const isDelayed = elapsedMinutes >= 20 && status !== "READY" && status !== "SERVED" && status !== "COMPLETED";
   const isUrgent = elapsedMinutes >= 15 && !isDelayed;
 
@@ -56,231 +47,191 @@ export function OrderTicketCard({ order, onUpdateStatus, isDarkTheme = false }: 
     });
   };
 
-  const allItemsChecked = order.items.length > 0 && order.items.every((it) => checkedItemIds.has(it.id));
+  const cardStyle =
+    status === "NEW"
+      ? "border-2 border-amber-500 bg-amber-50/40 shadow-sm"
+      : status === "ACCEPTED"
+      ? "border-2 border-sky-500 bg-white shadow-sm"
+      : status === "PREPARING"
+      ? "border-2 border-orange-500 bg-white shadow-sm"
+      : status === "READY"
+      ? "border-2 border-emerald-500 bg-emerald-50/40 shadow-sm"
+      : isDelayed
+      ? "border-2 border-rose-500 bg-rose-50/30 shadow-sm"
+      : "border border-stone-200 bg-white";
 
   return (
-    <div
-      className={`flex flex-col justify-between rounded-2xl border transition-all duration-200 p-4 sm:p-5 shadow-sm ${
-        isDarkTheme
-          ? "bg-[#181513] text-stone-100 border-stone-800"
-          : "bg-card text-card-foreground border-border/80"
-      } ${
-        status === "READY"
-          ? isDarkTheme
-            ? "border-emerald-500/80 ring-2 ring-emerald-500/30 bg-emerald-950/20"
-            : "border-emerald-400 ring-2 ring-emerald-400/30 bg-emerald-50/30"
-          : isDelayed
-          ? "border-rose-500 ring-2 ring-rose-500/30 animate-pulse"
-          : isUrgent
-          ? "border-amber-400 ring-1 ring-amber-400/30"
-          : ""
-      }`}
-    >
+    <div className={`flex flex-col justify-between rounded-2xl p-4 sm:p-5 ${cardStyle}`}>
       <div>
-        {/* Ticket Header: Table Number & Age Timer */}
-        <div className={`flex items-start justify-between gap-2 border-b pb-3 ${isDarkTheme ? "border-stone-800" : "border-border/60"}`}>
+        {/* Ticket Header */}
+        <div className="flex items-start justify-between gap-2 border-b border-stone-200 pb-3">
           <div>
-            <div className="flex items-center gap-2">
-              <span className={`text-2xl sm:text-3xl font-black tracking-tight ${isDarkTheme ? "text-white" : "text-foreground"}`}>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-2xl sm:text-3xl font-black tracking-tight text-stone-900">
                 {order.tableNumber}
               </span>
-              <span className={`px-2 py-0.5 rounded-md font-mono text-xs font-bold ${
-                isDarkTheme ? "bg-stone-800 text-stone-200" : "bg-stone-200/70 text-stone-800"
-              }`}>
+              <span className="px-2 py-0.5 rounded-md font-mono text-xs font-bold bg-stone-100 text-stone-700 border border-stone-200">
                 {order.orderNumber}
               </span>
             </div>
 
-            <div className="flex items-center gap-1.5 text-xs font-semibold mt-1">
-              <Clock className="h-3.5 w-3.5 text-muted-foreground" />
+            <div className="flex items-center gap-1.5 text-xs font-bold mt-1.5">
+              <Clock className="h-3.5 w-3.5 text-stone-500" />
               <span
                 className={
                   isDelayed
-                    ? "text-rose-600 dark:text-rose-400 font-black animate-pulse"
+                    ? "text-rose-600 font-black"
                     : isUrgent
-                    ? "text-amber-600 dark:text-amber-400 font-bold"
-                    : isDarkTheme
-                    ? "text-stone-400"
-                    : "text-muted-foreground"
+                    ? "text-amber-700 font-black"
+                    : "text-stone-600"
                 }
               >
                 {elapsedMinutes === 0 ? "Just now" : `${elapsedMinutes}m ago`}
               </span>
               {isDelayed && (
-                <span className="flex items-center gap-0.5 text-rose-600 dark:text-rose-400 font-black ml-1">
+                <span className="inline-flex items-center gap-0.5 text-rose-600 font-black ml-1">
                   <AlertTriangle className="h-3.5 w-3.5" />
-                  DELAYED (&gt;20m)
+                  LATE
                 </span>
               )}
             </div>
           </div>
 
-          <div>
+          <div className="shrink-0">
             {status === "NEW" && (
-              <Badge variant="amber" className="animate-pulse font-black px-2.5 py-1 text-xs uppercase tracking-wider bg-amber-500 text-stone-950">
-                New Order
-              </Badge>
+              <span className="inline-block rounded-lg bg-amber-500 text-stone-950 font-black px-3 py-1.5 text-xs uppercase tracking-wide">
+                New
+              </span>
             )}
             {status === "ACCEPTED" && (
-              <Badge className="bg-sky-600 text-white font-bold px-2.5 py-1 text-xs">
+              <span className="inline-block rounded-lg bg-sky-600 text-white font-black px-3 py-1.5 text-xs uppercase tracking-wide">
                 Accepted
-              </Badge>
+              </span>
             )}
             {status === "PREPARING" && (
-              <Badge className="bg-amber-600 text-white font-bold px-2.5 py-1 text-xs flex items-center gap-1">
-                <ChefHat className="h-3 w-3 animate-spin" />
-                <span>Cooking</span>
-              </Badge>
+              <span className="inline-flex items-center gap-1 rounded-lg bg-orange-600 text-white font-black px-3 py-1.5 text-xs uppercase tracking-wide">
+                <ChefHat className="h-3.5 w-3.5" />
+                Cooking
+              </span>
             )}
             {status === "READY" && (
-              <Badge className="bg-emerald-600 text-white font-black px-2.5 py-1 text-xs flex items-center gap-1 shadow-sm">
-                <Sparkles className="h-3 w-3" />
-                <span>Ready to Serve</span>
-              </Badge>
+              <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 text-white font-black px-3 py-1.5 text-xs uppercase tracking-wide">
+                <Bell className="h-3.5 w-3.5" />
+                Ready
+              </span>
             )}
-            {status === "SERVED" && (
-              <Badge variant="stone" className="text-xs">Delivered</Badge>
-            )}
-            {status === "COMPLETED" && (
-              <Badge variant="stone" className="text-xs">Completed</Badge>
+            {(status === "SERVED" || status === "COMPLETED") && (
+              <span className="inline-block rounded-lg bg-stone-200 text-stone-700 font-bold px-3 py-1.5 text-xs uppercase">
+                Done
+              </span>
             )}
             {status === "CANCELLED" && (
-              <Badge variant="destructive" className="text-xs">Cancelled</Badge>
+              <span className="inline-block rounded-lg bg-rose-600 text-white font-bold px-3 py-1.5 text-xs uppercase">
+                Cancelled
+              </span>
             )}
           </div>
         </div>
 
-        {/* Customer & Dining Notes */}
-        {(order.customerName || order.notes) && (
-          <div className={`my-2.5 rounded-xl p-2.5 text-xs space-y-0.5 ${
-            isDarkTheme ? "bg-stone-900 border border-stone-800" : "bg-stone-100/70 border border-stone-200/50"
-          }`}>
-            {order.customerName && (
-              <p className={`font-bold ${isDarkTheme ? "text-stone-200" : "text-stone-800"}`}>
-                Guest: {order.customerName} {order.customerPhone && `• ${order.customerPhone}`}
-              </p>
-            )}
-            {order.notes && (
-              <p className="text-primary font-semibold italic">Note: {order.notes}</p>
-            )}
+        {/* Special Order Notes */}
+        {order.notes && (
+          <div className="mt-3 rounded-xl bg-amber-100/80 border border-amber-300 px-3 py-2 text-xs font-bold text-amber-950">
+            Note: {order.notes}
           </div>
         )}
 
-        {/* Ordered Food Items Checklist */}
-        <div className={`my-3 space-y-2.5 divide-y ${isDarkTheme ? "divide-stone-800/80" : "divide-border/50"}`}>
+        {/* Ordered Items List */}
+        <div className="my-3 space-y-2 divide-y divide-stone-100">
           {order.items.map((item) => {
             const isChecked = checkedItemIds.has(item.id);
             const cleanName = item.name.replace(/\s*\([^)]*\)$/, "").trim().toLowerCase();
-            const matched = menuItems.find((m) => m.id === item.menuItemId || m.name.toLowerCase() === cleanName);
-            const mockMatched = MOCK_MENU_ITEMS.find((m) => m.name.toLowerCase() === cleanName || m.id === item.menuItemId);
-            const comboContents = item.comboIncludes || 
-              matched?.comboIncludes || 
-              (matched?.description?.includes("+") ? matched.description.split("+").map((s) => s.trim()).filter(Boolean) : undefined) ||
-              mockMatched?.comboIncludes || 
-              (mockMatched?.description?.includes("+") ? mockMatched.description.split("+").map((s) => s.trim()).filter(Boolean) : undefined);
+            const comboContents =
+              item.comboIncludes ||
+              comboLookup.get(item.menuItemId) ||
+              comboLookup.get(cleanName);
+
+            const isParcel =
+              item.isParcel ||
+              Boolean(item.specialInstructions?.includes("[PARCEL]"));
+            const cleanNote = item.specialInstructions
+              ? item.specialInstructions.replace(/\[PARCEL\]\s*/g, "").trim()
+              : "";
 
             return (
               <div
                 key={item.id}
                 onClick={() => toggleItemChecked(item.id)}
-                className={`pt-2.5 first:pt-0 flex items-start justify-between gap-3 cursor-pointer group rounded-lg p-1 transition-colors ${
-                  isChecked
-                    ? isDarkTheme ? "opacity-50" : "opacity-60 bg-muted/40"
-                    : isDarkTheme ? "hover:bg-stone-900/60" : "hover:bg-secondary/40"
+                className={`pt-2.5 first:pt-0 flex items-start gap-2.5 cursor-pointer rounded-xl p-1.5 active:bg-stone-100 touch-manipulation ${
+                  isChecked ? "opacity-45" : ""
                 }`}
               >
-                <div className="flex items-start gap-2.5 flex-1 min-w-0">
-                  {/* Tap checkbox to mark dish ready */}
-                  <button
-                    type="button"
-                    className="mt-0.5 text-muted-foreground group-hover:text-foreground shrink-0 focus:outline-none"
-                    aria-label={isChecked ? "Mark unready" : "Mark dish prepared"}
-                  >
-                    {isChecked ? (
-                      <CheckSquare className="h-4 w-4 text-emerald-500" />
-                    ) : (
-                      <Square className="h-4 w-4 text-muted-foreground/60" />
-                    )}
-                  </button>
+                <span className="mt-1 shrink-0 text-stone-400">
+                  {isChecked ? (
+                    <CheckSquare className="h-5 w-5 text-emerald-600" />
+                  ) : (
+                    <Square className="h-5 w-5 text-stone-300" />
+                  )}
+                </span>
 
-                  {/* Quantity Badge */}
-                  <span
-                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-black text-xs ${
-                      isDarkTheme
-                        ? "bg-stone-800 text-stone-100 border border-stone-700"
-                        : "bg-secondary text-foreground font-black"
-                    }`}
-                  >
-                    {item.quantity}x
-                  </span>
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-stone-900 text-white font-black text-sm">
+                  {item.quantity}x
+                </span>
 
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <DietBadge type={item.dietType} size="sm" />
-                      <span className={`font-bold text-sm tracking-tight ${isChecked ? "line-through text-muted-foreground" : isDarkTheme ? "text-stone-100" : "text-foreground"}`}>
-                        {item.name}
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <DietBadge type={item.dietType} size="sm" />
+                    <span
+                      className={`font-extrabold text-base leading-snug ${
+                        isChecked ? "line-through text-stone-400" : "text-stone-900"
+                      }`}
+                    >
+                      {item.name}
+                    </span>
+                    {isParcel && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-100 text-purple-900 border border-purple-300 text-[10px] font-black uppercase">
+                        <Package className="h-3 w-3" />
+                        Parcel
                       </span>
-                      {comboContents && comboContents.length > 0 && (
-                        <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-500 font-black text-[10px] uppercase tracking-wider flex items-center gap-1">
-                          <Sparkles className="h-2.5 w-2.5" />
-                          <span>Combo</span>
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Combo Breakdown in Kitchen */}
-                    {comboContents && comboContents.length > 0 && (
-                      <div className={`mt-1.5 p-2 rounded-lg text-[11px] space-y-1 ${
-                        isDarkTheme
-                          ? "bg-amber-950/40 border border-amber-800/50 text-amber-200"
-                          : "bg-amber-50 border border-amber-200 text-amber-900"
-                      }`}>
-                        <div className="flex items-center gap-1 font-black text-[10px] uppercase tracking-wider">
-                          <Layers className="h-3 w-3 text-amber-500" />
-                          <span>Contains ({comboContents.length} items to prepare):</span>
-                        </div>
-                        <div className="flex flex-wrap gap-1 pt-0.5">
-                          {comboContents.map((cName, cIdx) => (
-                            <span
-                              key={cIdx}
-                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-bold text-[11px] ${
-                                isDarkTheme
-                                  ? "bg-stone-900 border border-stone-800 text-stone-200"
-                                  : "bg-white border border-amber-200 text-amber-950 shadow-2xs"
-                              }`}
-                            >
-                              <span className="h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0" />
-                              <span>{cName}</span>
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Portion variant */}
-                    {item.selectedVariant && (
-                      <span className={`inline-block px-1.5 py-0.2 rounded text-[11px] font-semibold mt-0.5 ${
-                        isDarkTheme ? "bg-stone-800 text-stone-300" : "bg-stone-200/80 text-stone-800"
-                      }`}>
-                        Portion: {item.selectedVariant.name}
-                      </span>
-                    )}
-
-                    {/* Custom Add-ons */}
-                    {item.selectedAddOns && item.selectedAddOns.length > 0 && (
-                      <div className="text-[11px] font-semibold text-amber-600 dark:text-amber-400 mt-0.5">
-                        + {item.selectedAddOns.map((a) => a.name).join(", ")}
-                      </div>
-                    )}
-
-                    {/* Special Kitchen Instructions */}
-                    {item.specialInstructions && (
-                      <div className="mt-1 rounded-md bg-rose-500/10 border border-rose-500/20 px-2 py-0.5 text-[11px] font-bold text-rose-600 dark:text-rose-400 flex items-center gap-1">
-                        <AlertTriangle className="h-3 w-3 shrink-0" />
-                        <span>⚠️ {item.specialInstructions}</span>
-                      </div>
                     )}
                   </div>
+
+                  {comboContents && comboContents.length > 0 && (
+                    <div className="mt-1.5 p-2 rounded-lg bg-amber-50 border border-amber-200 text-xs space-y-1">
+                      <div className="flex items-center gap-1 font-black text-[10px] uppercase text-amber-900">
+                        <Layers className="h-3 w-3 text-amber-600" />
+                        <span>Includes:</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {comboContents.map((cName, cIdx) => (
+                          <span
+                            key={cIdx}
+                            className="inline-block px-2 py-0.5 rounded bg-white border border-amber-200 font-bold text-amber-950 text-[11px]"
+                          >
+                            {cName}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {item.selectedVariant && (
+                    <span className="inline-block px-2 py-0.5 rounded bg-stone-100 text-xs font-bold text-stone-800 mt-1">
+                      Size: {item.selectedVariant.name}
+                    </span>
+                  )}
+
+                  {item.selectedAddOns && item.selectedAddOns.length > 0 && (
+                    <div className="text-xs font-bold text-amber-700 mt-1">
+                      + {item.selectedAddOns.map((a) => a.name).join(", ")}
+                    </div>
+                  )}
+
+                  {cleanNote && (
+                    <div className="mt-1 rounded-md bg-rose-50 border border-rose-200 px-2 py-1 text-xs font-bold text-rose-700 flex items-center gap-1">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                      <span>{cleanNote}</span>
+                    </div>
+                  )}
                 </div>
               </div>
             );
@@ -288,87 +239,78 @@ export function OrderTicketCard({ order, onUpdateStatus, isDarkTheme = false }: 
         </div>
       </div>
 
-      {/* Ticket Footer Action Buttons */}
-      <div className={`mt-4 pt-3 border-t flex items-center justify-between gap-2 ${isDarkTheme ? "border-stone-800" : "border-border/60"}`}>
-        <div className="text-xs text-muted-foreground">
-          <span>{order.items.length} items • </span>
-          <span className={`font-bold ${isDarkTheme ? "text-stone-200" : "text-foreground"}`}>
-            {formatCurrency(order.total)}
-          </span>
+      {/* Large Touch-Friendly Action Buttons */}
+      <div className="mt-3 pt-3 border-t border-stone-200 space-y-2">
+        <div className="flex items-center justify-between text-xs font-bold text-stone-500">
+          <span>{order.items.reduce((sum, i) => sum + i.quantity, 0)} Items Total</span>
+          {order.customerName && <span className="truncate max-w-[140px]">{order.customerName}</span>}
         </div>
 
-        <div className="flex items-center gap-1.5">
-          {status === "NEW" && (
-            <>
-              <Button
-                size="sm"
-                onClick={() => onUpdateStatus(order.id, "ACCEPTED")}
-                variant="outline"
-                className={`gap-1 rounded-xl text-xs font-bold ${isDarkTheme ? "border-stone-700 hover:bg-stone-800 text-stone-200" : ""}`}
-              >
-                <Check className="h-3 w-3" />
-                <span>Accept</span>
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => onUpdateStatus(order.id, "PREPARING")}
-                className="gap-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-xs"
-              >
-                <ChefHat className="h-3.5 w-3.5" />
-                <span>Start Preparing</span>
-              </Button>
-            </>
-          )}
-
-          {status === "ACCEPTED" && (
-            <Button
-              size="sm"
+        {status === "NEW" && (
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => onUpdateStatus(order.id, "ACCEPTED")}
+              className="min-h-[52px] w-full rounded-xl border-2 border-sky-600 bg-sky-50 hover:bg-sky-100 active:scale-[0.98] text-sky-900 font-black text-sm flex items-center justify-center gap-1.5 touch-manipulation"
+            >
+              <Check className="h-5 w-5 stroke-[2.5]" />
+              <span>Accept</span>
+            </button>
+            <button
+              type="button"
               onClick={() => onUpdateStatus(order.id, "PREPARING")}
-              className="gap-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-xs"
+              className="min-h-[52px] w-full rounded-xl bg-amber-600 hover:bg-amber-700 active:scale-[0.98] text-white font-black text-sm flex items-center justify-center gap-1.5 shadow-sm touch-manipulation"
             >
-              <ChefHat className="h-3.5 w-3.5" />
-              <span>Start Preparing</span>
-            </Button>
-          )}
+              <ChefHat className="h-5 w-5" />
+              <span>Start Cooking</span>
+            </button>
+          </div>
+        )}
 
-          {status === "PREPARING" && (
-            <Button
-              size="sm"
-              onClick={() => onUpdateStatus(order.id, "READY")}
-              className={`gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black shadow-md ${
-                allItemsChecked ? "ring-2 ring-emerald-400 ring-offset-1" : ""
-              }`}
-            >
-              <Bell className="h-3.5 w-3.5" />
-              <span>Mark Ready</span>
-            </Button>
-          )}
+        {status === "ACCEPTED" && (
+          <button
+            type="button"
+            onClick={() => onUpdateStatus(order.id, "PREPARING")}
+            className="min-h-[52px] w-full rounded-xl bg-amber-600 hover:bg-amber-700 active:scale-[0.98] text-white font-black text-base flex items-center justify-center gap-2 shadow-sm touch-manipulation"
+          >
+            <ChefHat className="h-5 w-5" />
+            <span>Start Cooking</span>
+          </button>
+        )}
 
-          {status === "READY" && (
-            <Button
-              size="sm"
-              onClick={() => onUpdateStatus(order.id, "SERVED")}
-              variant="outline"
-              className="gap-1.5 bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100 rounded-xl text-xs font-black dark:bg-emerald-950 dark:text-emerald-200 dark:border-emerald-700"
-            >
-              <CheckCircle className="h-3.5 w-3.5 text-emerald-600" />
-              <span>Served to Table</span>
-            </Button>
-          )}
+        {status === "PREPARING" && (
+          <button
+            type="button"
+            onClick={() => onUpdateStatus(order.id, "READY")}
+            className="min-h-[52px] w-full rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white font-black text-base flex items-center justify-center gap-2 shadow-sm touch-manipulation"
+          >
+            <Bell className="h-5 w-5" />
+            <span>Order Ready</span>
+          </button>
+        )}
 
-          {status === "SERVED" && (
-            <Button
-              size="sm"
-              onClick={() => onUpdateStatus(order.id, "COMPLETED")}
-              variant="ghost"
-              className="text-xs text-muted-foreground hover:text-foreground rounded-xl"
-            >
-              <span>Complete</span>
-              <ArrowRight className="h-3 w-3 ml-1" />
-            </Button>
-          )}
-        </div>
+        {status === "READY" && (
+          <button
+            type="button"
+            onClick={() => onUpdateStatus(order.id, "COMPLETED")}
+            className="min-h-[52px] w-full rounded-xl bg-stone-900 hover:bg-stone-800 active:scale-[0.98] text-white font-black text-base flex items-center justify-center gap-2 shadow-sm touch-manipulation"
+          >
+            <CheckCircle2 className="h-5 w-5 text-emerald-400" />
+            <span>Served &amp; Done</span>
+          </button>
+        )}
+
+        {status === "SERVED" && (
+          <button
+            type="button"
+            onClick={() => onUpdateStatus(order.id, "COMPLETED")}
+            className="min-h-[48px] w-full rounded-xl bg-stone-200 hover:bg-stone-300 active:scale-[0.98] text-stone-900 font-black text-sm flex items-center justify-center gap-1.5 touch-manipulation"
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            <span>Mark Done</span>
+          </button>
+        )}
       </div>
     </div>
   );
-}
+});

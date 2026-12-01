@@ -278,6 +278,10 @@ export default function TableLandingPage() {
             ))}
           </div>
         )}
+
+        <p className="mt-10 pt-4 border-t border-border/50 text-center text-[11px] text-muted-foreground">
+          Images shown on the menu are for representation purposes only; actual dish presentation may vary.
+        </p>
       </main>
 
       <Footer />

@@ -66,6 +66,9 @@ export default function TermsAndConditionsPage() {
           <li>
             We reserve the right to revise menu prices, dish descriptions, and combo offerings without prior notice, although any changes will not affect orders already submitted and confirmed.
           </li>
+          <li>
+            <strong className="text-foreground">Menu Images:</strong> All food and beverage images displayed on the digital menu are for representation and illustration purposes only; actual dish presentation, garnish, and serving appearance may vary.
+          </li>
         </ul>
       </section>
 

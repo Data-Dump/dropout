@@ -5,7 +5,8 @@ import Link from "next/link";
 import Image from "next/image";
 import { useRestaurant } from "@/lib/store/restaurant-store";
 import { TableSelectorModal } from "./table-selector-modal";
-import { ShoppingBag, MapPin } from "lucide-react";
+import { FeedbackModal } from "./feedback-modal";
+import { ShoppingBag, MapPin, MessageSquareHeart } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface NavbarProps {
@@ -15,13 +16,14 @@ interface NavbarProps {
 export function Navbar({ onOpenCart }: NavbarProps) {
   const { selectedTable, cartCount } = useRestaurant();
   const [tableModalOpen, setTableModalOpen] = useState(false);
+  const [feedbackModalOpen, setFeedbackModalOpen] = useState(false);
 
   return (
     <>
       <header className="sticky top-0 z-40 w-full border-b border-border/80 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-        <div className="container flex h-14 items-center justify-between px-4 sm:px-6">
+        <div className="container flex h-14 items-center justify-between gap-2 px-4 sm:px-6">
           {/* Logo */}
-          <Link href="/" className="flex items-center gap-2.5 group">
+          <Link href="/" className="flex items-center gap-2 group shrink-0">
             <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg overflow-hidden bg-white/80 border border-border/60 shadow-xs">
               <Image
                 src="/logo.png"
@@ -38,9 +40,21 @@ export function Navbar({ onOpenCart }: NavbarProps) {
             </div>
           </Link>
 
-          {/* Right: Table + Cart */}
-          <div className="flex items-center gap-2">
+          {/* Right: Feedback + Table + Cart */}
+          <div className="flex items-center gap-1.5 sm:gap-2">
             <button
+              type="button"
+              onClick={() => setFeedbackModalOpen(true)}
+              className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold border border-amber-300/80 bg-amber-50/80 text-amber-900 hover:bg-amber-100/80 transition-all active:scale-95"
+              title="Give Anonymous Feedback"
+              aria-label="Give Anonymous Feedback"
+            >
+              <MessageSquareHeart className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+              <span>Feedback</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setTableModalOpen(true)}
               className={cn(
                 "flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all",
@@ -56,6 +70,7 @@ export function Navbar({ onOpenCart }: NavbarProps) {
 
             {onOpenCart && (
               <button
+                type="button"
                 onClick={onOpenCart}
                 className="relative flex items-center justify-center h-9 px-3 rounded-lg bg-primary text-primary-foreground font-medium text-sm shadow-sm hover:bg-primary/95 transition-transform active:scale-95"
                 aria-label="View cart"
@@ -73,6 +88,7 @@ export function Navbar({ onOpenCart }: NavbarProps) {
       </header>
 
       <TableSelectorModal open={tableModalOpen} onOpenChange={setTableModalOpen} />
+      <FeedbackModal open={feedbackModalOpen} onOpenChange={setFeedbackModalOpen} />
     </>
   );
 }

@@ -23,6 +23,7 @@ import {
   X,
   ExternalLink,
   Clock,
+  MessageSquareHeart,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -50,6 +51,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: "qr_codes", label: "QR Codes", icon: QrCode },
   { id: "payments", label: "Payments", icon: CreditCard },
   { id: "reports", label: "Sales Reports", icon: BarChart3 },
+  { id: "feedback", label: "Table Feedback", icon: MessageSquareHeart },
   { id: "settings", label: "Settings", icon: Settings },
 ];
 

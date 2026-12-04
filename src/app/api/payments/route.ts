@@ -6,7 +6,7 @@ import {
   directBrowserBlockedResponse,
 } from "@/lib/auth/staff-session";
 import { safeServerError } from "@/lib/security/sanitize";
-import { normalizePaymentStatus, paiseToRupees, TableNumber } from "@/lib/utils";
+import { normalizeOrderStatus, normalizePaymentStatus, paiseToRupees, TableNumber } from "@/lib/utils";
 import { PaymentMethod, PaymentStatus } from "@/types";
 
 export const dynamic = "force-dynamic";
@@ -79,6 +79,7 @@ export async function GET(req: NextRequest) {
           table_number,
           customer_name,
           customer_phone,
+          status,
           payment_status,
           order_items (
             id,
@@ -105,6 +106,7 @@ export async function GET(req: NextRequest) {
         table_number?: string;
         customer_name?: string | null;
         customer_phone?: string | null;
+        status?: string | null;
         payment_status?: string | null;
         order_items?: Array<{
           id: string;
@@ -125,10 +127,25 @@ export async function GET(req: NextRequest) {
         specialInstructions: it.special_instructions || undefined,
       }));
 
+      const ordStatus = ord.status ? normalizeOrderStatus(ord.status) : null;
       const ordPaymentStatus = ord.payment_status ? normalizePaymentStatus(ord.payment_status) : null;
       const paymentRowStatus = normalizePaymentStatus(row.status);
+      const isSettledOrRefunded =
+        ordPaymentStatus === "PAID" ||
+        paymentRowStatus === "PAID" ||
+        ordPaymentStatus === "REFUNDED" ||
+        paymentRowStatus === "REFUNDED";
+
       const resolvedStatus: PaymentStatus =
-        ordPaymentStatus === "PAID" || paymentRowStatus === "PAID" ? "PAID" : paymentRowStatus;
+        ordPaymentStatus === "PAID" || paymentRowStatus === "PAID"
+          ? "PAID"
+          : ordPaymentStatus === "REFUNDED" || paymentRowStatus === "REFUNDED"
+          ? "REFUNDED"
+          : ordStatus === "CANCELLED" && !isSettledOrRefunded
+          ? "CANCELLED"
+          : ordPaymentStatus === "CANCELLED" || paymentRowStatus === "CANCELLED"
+          ? "CANCELLED"
+          : paymentRowStatus;
 
       return {
         id: row.id,

@@ -1092,10 +1092,20 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
 
   const updateOrderStatus = async (orderId: string, status: OrderStatus) => {
     const canonicalStatus = normalizeOrderStatus(status);
+    const targetOrder = orders.find((o) => o.id === orderId || o.orderNumber === orderId);
+    const currentPaySt = targetOrder ? normalizePaymentStatus(targetOrder.paymentStatus) : null;
+    const optimisticCancelPayment =
+      canonicalStatus === "CANCELLED" &&
+      currentPaySt !== "PAID" &&
+      currentPaySt !== "REFUNDED"
+        ? ("CANCELLED" as PaymentStatus)
+        : undefined;
+
     const prevPending = pendingOrderMutationsRef.current.get(orderId);
     pendingOrderMutationsRef.current.set(orderId, {
       ...prevPending,
       status: canonicalStatus,
+      ...(optimisticCancelPayment ? { paymentStatus: optimisticCancelPayment } : {}),
       expiresAt: Date.now() + 8000,
     });
 
@@ -1103,7 +1113,12 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     setOrders((prev) => {
       const next = prev.map((ord) =>
         ord.id === orderId || ord.orderNumber === orderId
-          ? { ...ord, status: canonicalStatus, updatedAt: new Date().toISOString() }
+          ? {
+              ...ord,
+              status: canonicalStatus,
+              ...(optimisticCancelPayment ? { paymentStatus: optimisticCancelPayment } : {}),
+              updatedAt: new Date().toISOString(),
+            }
           : ord
       );
       lastOrdersSignatureRef.current = next

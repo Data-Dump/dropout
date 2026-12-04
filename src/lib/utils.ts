@@ -83,14 +83,15 @@ export function normalizeOrderStatus(rawStatus?: string | null): "NEW" | "ACCEPT
 
 /**
  * Normalizes any payment status representation to the standard canonical status:
- * PENDING, PAID, FAILED, REFUNDED
+ * PENDING, PAID, FAILED, REFUNDED, CANCELLED
  */
-export function normalizePaymentStatus(rawStatus?: string | null): "PENDING" | "PAID" | "FAILED" | "REFUNDED" {
+export function normalizePaymentStatus(rawStatus?: string | null): "PENDING" | "PAID" | "FAILED" | "REFUNDED" | "CANCELLED" {
   if (!rawStatus) return "PENDING";
   const s = rawStatus.trim().toUpperCase();
   if (s === "PAID") return "PAID";
   if (s === "FAILED") return "FAILED";
   if (s === "REFUNDED") return "REFUNDED";
+  if (s === "CANCELLED" || s === "CANCELED") return "CANCELLED";
   return "PENDING";
 }
 

@@ -210,12 +210,12 @@ export async function GET(req: NextRequest) {
             upiCount += 1;
             upiTotalPaise += ord.total_paise || 0;
             if (pStatus === "PAID") upiPaidPaise += ord.total_paise || 0;
-            else if (pStatus === "PENDING") upiPendingPaise += ord.total_paise || 0;
+            else if (pStatus === "PENDING" && !isCancelled) upiPendingPaise += ord.total_paise || 0;
           } else {
             counterCount += 1;
             counterTotalPaise += ord.total_paise || 0;
             if (pStatus === "PAID") counterPaidPaise += ord.total_paise || 0;
-            else if (pStatus === "PENDING") counterPendingPaise += ord.total_paise || 0;
+            else if (pStatus === "PENDING" && !isCancelled) counterPendingPaise += ord.total_paise || 0;
           }
 
           // Daily trend map

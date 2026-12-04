@@ -79,7 +79,7 @@ export type OrderStatus =
   | "CANCELLED";  // Order cancelled
 
 export type PaymentMethod = "counter" | "upi_online";
-export type PaymentStatus = "PENDING" | "PAID" | "FAILED" | "REFUNDED";
+export type PaymentStatus = "PENDING" | "PAID" | "FAILED" | "REFUNDED" | "CANCELLED";
 
 export interface OrderItem {
   id: string;

@@ -3,7 +3,7 @@
 import React, { useState, useMemo, useEffect, useCallback } from "react";
 import { useRestaurant } from "@/lib/store/restaurant-store";
 import { PaymentMethod, PaymentStatus } from "@/types";
-import { formatCurrency, normalizePaymentStatus } from "@/lib/utils";
+import { formatCurrency, normalizeOrderStatus, normalizePaymentStatus } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import {
   CreditCard,
@@ -150,8 +150,18 @@ export function PaymentsView() {
         }
 
         // SYNC STATUS: If the matching order in orders store is PAID, this payment is authoritative PAID!
+        // If order was CANCELLED while still unpaid (PENDING/FAILED), reflect CANCELLED instead of PENDING.
         const isOrderPaid = matchedOrder && normalizePaymentStatus(matchedOrder.paymentStatus) === "PAID";
-        const effectiveStatus: PaymentStatus = isOrderPaid ? "PAID" : normalizePaymentStatus(p.status);
+        const isOrderRefunded = matchedOrder && normalizePaymentStatus(matchedOrder.paymentStatus) === "REFUNDED";
+        const isOrderCancelled = matchedOrder && normalizeOrderStatus(matchedOrder.status) === "CANCELLED";
+        const basePaymentStatus = normalizePaymentStatus(p.status);
+        const effectiveStatus: PaymentStatus = isOrderPaid
+          ? "PAID"
+          : isOrderRefunded
+          ? "REFUNDED"
+          : isOrderCancelled && basePaymentStatus !== "PAID" && basePaymentStatus !== "REFUNDED"
+          ? "CANCELLED"
+          : basePaymentStatus;
 
         return {
           ...p,
@@ -168,29 +178,35 @@ export function PaymentsView() {
     ]);
     const cleanOrders = orders.filter((o) => !legacyMockNumbers.has(o.orderNumber));
 
-    return cleanOrders.map((o) => ({
-      id: `p-${o.id}`,
-      orderId: o.id,
-      orderNumber: o.orderNumber,
-      tableNumber: o.tableNumber,
-      customerName: o.customerName,
-      customerPhone: o.customerPhone,
-      paymentMethod: o.paymentMethod,
-      amountPaise: Math.round(o.total * 100),
-      amount: o.total,
-      status: normalizePaymentStatus(o.paymentStatus),
-      provider: "razorpay",
-      merchantTransactionId: o.idempotencyKey ? `MT_${o.orderNumber}_${o.idempotencyKey.slice(0, 8)}` : undefined,
-      createdAt: o.createdAt,
-      items: (o.items || []).map((oi) => ({
-        id: oi.id,
-        name: oi.name,
-        quantity: oi.quantity,
-        price: oi.price,
-        dietType: oi.dietType,
-        specialInstructions: oi.specialInstructions,
-      })),
-    }));
+    return cleanOrders.map((o) => {
+      const ordPaySt = normalizePaymentStatus(o.paymentStatus);
+      const isOrdCancelled = normalizeOrderStatus(o.status) === "CANCELLED";
+      const effectivePaySt: PaymentStatus =
+        isOrdCancelled && ordPaySt !== "PAID" && ordPaySt !== "REFUNDED" ? "CANCELLED" : ordPaySt;
+      return {
+        id: `p-${o.id}`,
+        orderId: o.id,
+        orderNumber: o.orderNumber,
+        tableNumber: o.tableNumber,
+        customerName: o.customerName,
+        customerPhone: o.customerPhone,
+        paymentMethod: o.paymentMethod,
+        amountPaise: Math.round(o.total * 100),
+        amount: o.total,
+        status: effectivePaySt,
+        provider: "razorpay",
+        merchantTransactionId: o.idempotencyKey ? `MT_${o.orderNumber}_${o.idempotencyKey.slice(0, 8)}` : undefined,
+        createdAt: o.createdAt,
+        items: (o.items || []).map((oi) => ({
+          id: oi.id,
+          name: oi.name,
+          quantity: oi.quantity,
+          price: oi.price,
+          dietType: oi.dietType,
+          specialInstructions: oi.specialInstructions,
+        })),
+      };
+    });
   }, [hasLoadedFromDb, dbPayments, orders]);
 
   // Group Pay at Counter orders placed from the same table with the same contact phone
@@ -202,8 +218,13 @@ export function PaymentsView() {
       const cleanPhone = (payment.customerPhone || "").replace(/\D/g, "").slice(-10);
       const cleanTable = payment.tableNumber.trim().toLowerCase();
 
-      // Only group Pay at Counter orders with matching table & valid contact number
-      if (payment.paymentMethod === "counter" && cleanPhone && cleanPhone.length === 10) {
+      // Only group Pay at Counter non-cancelled orders with matching table & valid contact number
+      if (
+        payment.paymentMethod === "counter" &&
+        paySt !== "CANCELLED" &&
+        cleanPhone &&
+        cleanPhone.length === 10
+      ) {
         // Active pending orders group together for combined bill settlement
         // Settled orders group together by table, phone, and date
         const groupKey =
@@ -237,9 +258,12 @@ export function PaymentsView() {
       // Status: if any order is PENDING, the combined group status is PENDING
       const hasPending = txns.some((t) => normalizePaymentStatus(t.status) === "PENDING");
       const hasFailed = txns.some((t) => normalizePaymentStatus(t.status) === "FAILED");
+      const allCancelled = txns.every((t) => normalizePaymentStatus(t.status) === "CANCELLED");
       const hasRefunded = txns.every((t) => normalizePaymentStatus(t.status) === "REFUNDED");
       const status: PaymentStatus = hasPending
         ? "PENDING"
+        : allCancelled
+        ? "CANCELLED"
         : hasFailed
         ? "FAILED"
         : hasRefunded
@@ -546,6 +570,7 @@ export function PaymentsView() {
             <option value="paid">Paid (Settled)</option>
             <option value="pending">Pending</option>
             <option value="failed">Failed</option>
+            <option value="cancelled">Cancelled</option>
             <option value="refunded">Refunded</option>
           </select>
 
@@ -793,7 +818,7 @@ export function PaymentsView() {
                                 ? "emerald"
                                 : paySt === "REFUNDED"
                                 ? "stone"
-                                : paySt === "FAILED"
+                                : paySt === "FAILED" || paySt === "CANCELLED"
                                 ? "destructive"
                                 : "amber"
                             }
@@ -806,6 +831,12 @@ export function PaymentsView() {
                         {/* Desk Actions */}
                         <td className="py-3.5 px-4 text-right align-top">
                           <div className="flex items-center justify-end gap-1.5">
+                            {paySt === "CANCELLED" ? (
+                              <span className="text-[10px] font-semibold text-muted-foreground italic">
+                                Order Cancelled
+                              </span>
+                            ) : (
+                              <>
                             {/* If Grouped Counter and pending: Settle all orders together */}
                             {group.isGroup && paySt !== "PAID" && (
                               <button
@@ -864,6 +895,8 @@ export function PaymentsView() {
                                   <span>Check Razorpay</span>
                                 </button>
                               )}
+                              </>
+                            )}
 
                             {/* Refund action if settled */}
                             {paySt === "PAID" && (

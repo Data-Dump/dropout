@@ -223,10 +223,17 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       verified: false,
-      status: currentDbStatus === "FAILED" ? "FAILED" : "PENDING",
+      status:
+        currentDbStatus === "CANCELLED"
+          ? "CANCELLED"
+          : currentDbStatus === "FAILED"
+          ? "FAILED"
+          : "PENDING",
       merchantTransactionId: paymentRecord?.merchant_transaction_id || mtx || null,
       message:
-        currentDbStatus === "FAILED"
+        currentDbStatus === "CANCELLED"
+          ? "Order has been cancelled."
+          : currentDbStatus === "FAILED"
           ? "Last payment attempt failed. Please retry payment."
           : "Payment is pending confirmation from Razorpay.",
     });

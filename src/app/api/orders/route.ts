@@ -840,6 +840,20 @@ export async function PATCH(req: NextRequest) {
 
     // Match by UUID id if valid UUID format, otherwise match by human order_number
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderId);
+
+    // When cancelling an order, also move unpaid PENDING/FAILED payment status to CANCELLED
+    if (normalizedNextStatus === "CANCELLED" && !paymentStatus) {
+      const { data: currentOrder } = await (isUuid
+        ? supabaseAdmin.from("orders").select("payment_status").eq("id", orderId)
+        : supabaseAdmin.from("orders").select("payment_status").eq("order_number", orderId)
+      ).maybeSingle();
+
+      const currentPaySt = normalizePaymentStatus(currentOrder?.payment_status);
+      if (currentPaySt !== "PAID" && currentPaySt !== "REFUNDED") {
+        updates.payment_status = "CANCELLED";
+      }
+    }
+
     const query = isUuid
       ? supabaseAdmin.from("orders").update(updates).eq("id", orderId)
       : supabaseAdmin.from("orders").update(updates).eq("order_number", orderId);
@@ -852,18 +866,27 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ success: true, warning: error.message, updates });
     }
 
-    // Also sync the payments table so payments ledger immediately reflects status
-    if (data?.id && paymentStatus) {
-      const canonicalPaymentStatus = normalizePaymentStatus(paymentStatus);
+    // Also sync the payments table so payments ledger immediately reflects status/cancellations
+    const resolvedPaymentUpdate = updates.payment_status
+      ? normalizePaymentStatus(String(updates.payment_status))
+      : null;
+
+    if (data?.id && resolvedPaymentUpdate) {
       try {
-        await supabaseAdmin
+        let payQuery = supabaseAdmin
           .from("payments")
           .update({
-            status: canonicalPaymentStatus,
-            settled_at: canonicalPaymentStatus === "PAID" ? new Date().toISOString() : null,
+            status: resolvedPaymentUpdate,
+            settled_at: resolvedPaymentUpdate === "PAID" ? new Date().toISOString() : null,
             updated_at: new Date().toISOString(),
           })
           .eq("order_id", data.id);
+
+        if (resolvedPaymentUpdate === "CANCELLED") {
+          payQuery = payQuery.neq("status", "PAID").neq("status", "paid");
+        }
+
+        await payQuery;
       } catch (pErr) {
         console.warn("Could not sync payments status:", pErr);
       }

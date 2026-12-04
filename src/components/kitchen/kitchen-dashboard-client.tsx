@@ -15,6 +15,7 @@ import {
   Volume2,
   VolumeX,
   LogOut,
+  Ban,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -29,11 +30,13 @@ export function KitchenDashboardClient() {
     adminLogout,
   } = useRestaurant();
 
-  const [filter, setFilter] = useState<"all_active" | "received" | "preparing" | "ready" | "history">("all_active");
+  const [filter, setFilter] = useState<"all_active" | "received" | "preparing" | "ready" | "history" | "cancelled">("all_active");
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [cancelledAlertIds, setCancelledAlertIds] = useState<string[]>([]);
 
   const knownOrderIdsRef = useRef<Set<string>>(new Set());
+  const prevOrderStatusMapRef = useRef<Map<string, OrderStatus>>(new Map());
   const isInitialMount = useRef(true);
 
   // Shared 30s clock tick for all cards (avoids per-card timers)
@@ -65,13 +68,20 @@ export function KitchenDashboardClient() {
     return map;
   }, [menuItems]);
 
-  // Monitor incoming new orders for sound alert
+  // Monitor incoming new orders for sound alert & detect active orders cancelled from Admin
   useEffect(() => {
     const currentOrderIds = new Set(orders.map((o) => o.id));
+    const nextStatusMap = new Map<string, OrderStatus>();
+    for (const o of orders) {
+      nextStatusMap.set(o.id, normalizeOrderStatus(o.status));
+    }
 
     if (isInitialMount.current) {
-      knownOrderIdsRef.current = currentOrderIds;
-      isInitialMount.current = false;
+      if (orders.length > 0) {
+        knownOrderIdsRef.current = currentOrderIds;
+        prevOrderStatusMapRef.current = nextStatusMap;
+        isInitialMount.current = false;
+      }
       return;
     }
 
@@ -83,7 +93,33 @@ export function KitchenDashboardClient() {
       playNewOrderChime();
     }
 
+    const newlyCancelled = orders.filter((o) => {
+      const prevStatus = prevOrderStatusMapRef.current.get(o.id);
+      const currStatus = normalizeOrderStatus(o.status);
+      return (
+        currStatus === "CANCELLED" &&
+        prevStatus !== undefined &&
+        prevStatus !== "CANCELLED" &&
+        prevStatus !== "SERVED" &&
+        prevStatus !== "COMPLETED"
+      );
+    });
+
+    if (newlyCancelled.length > 0) {
+      setCancelledAlertIds((prev) => {
+        const next = new Set(prev);
+        for (const o of newlyCancelled) next.add(o.id);
+        return Array.from(next);
+      });
+      for (const o of newlyCancelled) {
+        toast.error(`ORDER CANCELLED: ${o.tableNumber} (${o.orderNumber}) — Stop cooking!`, {
+          duration: 12000,
+        });
+      }
+    }
+
     knownOrderIdsRef.current = currentOrderIds;
+    prevOrderStatusMapRef.current = nextStatusMap;
   }, [orders, soundEnabled]);
 
   const displayedOrders = useMemo(() => {
@@ -98,6 +134,8 @@ export function KitchenDashboardClient() {
           return st === "READY";
         case "history":
           return st === "SERVED" || st === "COMPLETED";
+        case "cancelled":
+          return st === "CANCELLED";
         case "all_active":
         default:
           return st === "NEW" || st === "ACCEPTED" || st === "PREPARING" || st === "READY";
@@ -111,6 +149,7 @@ export function KitchenDashboardClient() {
     let preparing = 0;
     let ready = 0;
     let history = 0;
+    let cancelled = 0;
 
     for (const o of orders) {
       const st = normalizeOrderStatus(o.status);
@@ -125,11 +164,25 @@ export function KitchenDashboardClient() {
         ready++;
       } else if (st === "SERVED" || st === "COMPLETED") {
         history++;
+      } else if (st === "CANCELLED") {
+        cancelled++;
       }
     }
 
-    return { all_active: allActive, received, preparing, ready, history };
+    return { all_active: allActive, received, preparing, ready, history, cancelled };
   }, [orders]);
+
+  const activeCancelledAlerts = useMemo(() => {
+    if (cancelledAlertIds.length === 0) return [];
+    const alertSet = new Set(cancelledAlertIds);
+    return orders.filter(
+      (o) => alertSet.has(o.id) && normalizeOrderStatus(o.status) === "CANCELLED"
+    );
+  }, [orders, cancelledAlertIds]);
+
+  const dismissCancelledAlert = useCallback((orderId: string) => {
+    setCancelledAlertIds((prev) => prev.filter((id) => id !== orderId));
+  }, []);
 
   const handleUpdateStatus = useCallback(
     (orderId: string, status: OrderStatus) => {
@@ -302,11 +355,64 @@ export function KitchenDashboardClient() {
             <span>Done</span>
             <span className="text-xs font-bold opacity-80">({counts.history})</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setFilter("cancelled")}
+            className={`min-h-[44px] shrink-0 px-4 rounded-xl text-sm font-black flex items-center gap-2 touch-manipulation ${
+              filter === "cancelled"
+                ? "bg-rose-600 text-white shadow-xs"
+                : counts.cancelled > 0
+                ? "bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100"
+                : "bg-stone-100 text-stone-700 hover:bg-stone-200"
+            }`}
+          >
+            <Ban className="h-4 w-4" />
+            <span>Cancelled</span>
+            <span className="text-xs font-bold opacity-80">({counts.cancelled})</span>
+          </button>
         </div>
       </section>
 
       {/* Orders Grid */}
-      <main className="container max-w-7xl mx-auto px-4 sm:px-6 py-5 flex-1">
+      <main className="container max-w-7xl mx-auto px-4 sm:px-6 py-5 flex-1 space-y-5">
+        {/* Loud Stop-Cooking Alert Banner for Orders Cancelled From Admin */}
+        {activeCancelledAlerts.length > 0 && (
+          <div className="space-y-3">
+            {activeCancelledAlerts.map((cancelledOrder) => (
+              <div
+                key={cancelledOrder.id}
+                className="rounded-2xl border-2 border-rose-600 bg-rose-50 p-4 sm:p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 text-white px-2.5 py-1 text-xs font-black uppercase tracking-wide">
+                      <Ban className="h-3.5 w-3.5" />
+                      Order Cancelled — Stop Cooking
+                    </span>
+                    <span className="text-lg font-black text-rose-950">
+                      {cancelledOrder.tableNumber} • {cancelledOrder.orderNumber}
+                    </span>
+                  </div>
+                  <p className="text-sm font-bold text-rose-900">
+                    Items:{" "}
+                    {cancelledOrder.items
+                      .map((item) => `${item.quantity}x ${item.name}`)
+                      .join(", ")}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => dismissCancelledAlert(cancelledOrder.id)}
+                  className="min-h-[48px] shrink-0 px-5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-black text-sm shadow-xs touch-manipulation active:scale-[0.98]"
+                >
+                  OK, Stop Cooking
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
         {displayedOrders.length === 0 ? (
           <div className="py-20 text-center space-y-3">
             <div className="mx-auto h-16 w-16 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center">

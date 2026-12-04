@@ -116,6 +116,23 @@ export async function POST(req: NextRequest) {
 
     const supabaseAdmin = getSupabaseAdminClient();
     if (supabaseAdmin) {
+      const { data: settingsRow } = await supabaseAdmin
+        .from("cafe_settings")
+        .select("is_ordering_enabled")
+        .limit(1)
+        .maybeSingle();
+
+      if (settingsRow && settingsRow.is_ordering_enabled === false) {
+        return NextResponse.json(
+          {
+            error:
+              "We are wrapping up for now and won't be taking online orders at the moment. Please check with our counter staff.",
+          },
+          { status: 403 }
+        );
+      }
+    }
+    if (supabaseAdmin) {
       const lookupName = normalizedTable || rawTableStr;
       if (!lookupName) {
         return NextResponse.json(

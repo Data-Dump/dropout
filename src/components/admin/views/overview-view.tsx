@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { useRestaurant } from "@/lib/store/restaurant-store";
 import { formatCurrency, normalizeOrderStatus, normalizePaymentStatus } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -22,7 +22,14 @@ interface OverviewViewProps {
 }
 
 export function OverviewView({ onNavigateTab }: OverviewViewProps) {
-  const { orders, tables, menuItems, updateOrderStatus, updatePaymentStatus } = useRestaurant();
+  const { orders, tables, menuItems, updateOrderStatus, updatePaymentStatus, isOrderingEnabled, toggleOrderingEnabled } = useRestaurant();
+  const [togglingOrdering, setTogglingOrdering] = useState(false);
+
+  const handleToggleOrdering = async () => {
+    setTogglingOrdering(true);
+    await toggleOrderingEnabled(!isOrderingEnabled);
+    setTogglingOrdering(false);
+  };
 
   // Metrics calculation
   const metrics = useMemo(() => {
@@ -100,6 +107,49 @@ export function OverviewView({ onNavigateTab }: OverviewViewProps) {
 
   return (
     <div className="space-y-6">
+      {/* Live Online Ordering Control */}
+      <div
+        className={`rounded-2xl border p-4 sm:p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors ${
+          isOrderingEnabled
+            ? "border-emerald-200 bg-emerald-50/50"
+            : "border-amber-300 bg-amber-50/80"
+        }`}
+      >
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <span
+              className={`h-2.5 w-2.5 rounded-full ${
+                isOrderingEnabled ? "bg-emerald-500 animate-pulse" : "bg-amber-600"
+              }`}
+            />
+            <span className="text-xs font-extrabold uppercase tracking-wider text-foreground">
+              {isOrderingEnabled ? "Online Ordering: Live" : "Online Ordering: Wrapping Up (Paused)"}
+            </span>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {isOrderingEnabled
+              ? "Customers can browse the menu and place new table orders right now."
+              : "Customers see \"We are wrapping up, won't be taking orders now\" and checkout is paused."}
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={togglingOrdering}
+          onClick={handleToggleOrdering}
+          className={`shrink-0 h-10 px-4 rounded-xl text-xs font-bold transition-all active:scale-95 disabled:opacity-60 ${
+            isOrderingEnabled
+              ? "bg-amber-600 text-white hover:bg-amber-700 shadow-xs"
+              : "bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs"
+          }`}
+        >
+          {togglingOrdering
+            ? "Updating..."
+            : isOrderingEnabled
+            ? "Pause Online Orders (Wrap Up)"
+            : "Resume Online Orders"}
+        </button>
+      </div>
+
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
         {/* Today's Sales */}

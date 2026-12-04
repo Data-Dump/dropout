@@ -45,6 +45,7 @@ export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
     cartTotal,
     placeOrder,
     updatePaymentStatus,
+    isOrderingEnabled,
   } = useRestaurant();
 
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("upi_online");
@@ -55,6 +56,10 @@ export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isOrderingEnabled) {
+      toast.error("We are wrapping up for the day and won't be taking online orders right now.");
+      return;
+    }
     if (!selectedTable) {
       toast.error("Please select a dining table before placing your order.");
       return;
@@ -382,14 +387,23 @@ export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
             </p>
           </div>
 
+          {/* Wrapping Up Notice */}
+          {!isOrderingEnabled && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs font-semibold text-amber-950">
+              We are wrapping up for the day and won&apos;t be taking online orders right now. Please check with our counter staff.
+            </div>
+          )}
+
           {/* Submit Button */}
           <div className="pt-2">
             <Button
               type="submit"
-              disabled={isSubmitting}
+              disabled={isSubmitting || !isOrderingEnabled}
               className="w-full h-12 text-sm font-black gap-2 rounded-xl shadow-md"
             >
-              {isSubmitting ? (
+              {!isOrderingEnabled ? (
+                <span>Orders Paused — Wrapping Up</span>
+              ) : isSubmitting ? (
                 <>
                   <span className="h-4 w-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                   <span>Processing Checkout...</span>

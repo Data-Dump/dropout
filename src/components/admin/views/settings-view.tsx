@@ -16,7 +16,14 @@ import {
 import { toast } from "sonner";
 
 export function SettingsView() {
-  const { resetToDefaults, clearAllOrders, tables } = useRestaurant();
+  const { resetToDefaults, clearAllOrders, tables, isOrderingEnabled, toggleOrderingEnabled } = useRestaurant();
+  const [togglingOrdering, setTogglingOrdering] = useState(false);
+
+  const handleToggleOrdering = async () => {
+    setTogglingOrdering(true);
+    await toggleOrderingEnabled(!isOrderingEnabled);
+    setTogglingOrdering(false);
+  };
   const [soundEnabled, setSoundEnabled] = useState(true);
 
   const handleReset = async () => {
@@ -167,6 +174,48 @@ export function SettingsView() {
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Online Order Taking Control */}
+      <div className="rounded-2xl border border-border/80 bg-card p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <span
+              className={`h-2.5 w-2.5 rounded-full ${
+                isOrderingEnabled ? "bg-emerald-500" : "bg-amber-600"
+              }`}
+            />
+            <h3 className="text-sm font-bold text-foreground">
+              Accept Online Table Orders
+            </h3>
+          </div>
+          <p className="text-xs text-muted-foreground max-w-xl">
+            {isOrderingEnabled
+              ? "Menu checkout is currently open. Turn this off when closing or wrapping up for the day."
+              : "Currently paused: customers see \"We are wrapping up, won't be taking orders now\" and cannot place new orders."}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={isOrderingEnabled}
+          disabled={togglingOrdering}
+          onClick={handleToggleOrdering}
+          className={`shrink-0 inline-flex items-center gap-2.5 h-10 px-4 rounded-xl text-xs font-bold border transition-all active:scale-95 disabled:opacity-60 ${
+            isOrderingEnabled
+              ? "bg-emerald-600 text-white border-emerald-700 hover:bg-emerald-700"
+              : "bg-amber-600 text-white border-amber-700 hover:bg-amber-700"
+          }`}
+        >
+          <span>
+            {togglingOrdering
+              ? "Saving..."
+              : isOrderingEnabled
+              ? "Taking Orders (Click to Wrap Up)"
+              : "Wrapping Up (Click to Reopen)"}
+          </span>
+        </button>
       </div>
 
       {/* Audio Alerts & Notifications */}

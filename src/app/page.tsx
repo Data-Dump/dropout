@@ -14,7 +14,7 @@ import { formatCurrency } from "@/lib/utils";
 import { Search, ArrowRight, Coffee, X } from "lucide-react";
 
 export default function HomePage() {
-  const { menuItems, categories, selectedTable, cartCount, cartTotal } = useRestaurant();
+  const { menuItems, categories, selectedTable, cartCount, cartTotal, isOrderingEnabled } = useRestaurant();
 
   const [cartOpen, setCartOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
@@ -65,6 +65,16 @@ export default function HomePage() {
   return (
     <div className="min-h-screen bg-background flex flex-col overflow-x-hidden">
       <Navbar onOpenCart={() => setCartOpen(true)} />
+
+      {!isOrderingEnabled && (
+        <div className="bg-amber-50 border-b border-amber-300 px-4 sm:px-6 py-3">
+          <div className="container max-w-6xl mx-auto flex items-center justify-center text-center gap-2 text-amber-950 text-xs sm:text-sm font-bold">
+            <span>
+              We are wrapping up for the day and won&apos;t be taking online orders right now. Thank you for visiting Dropout Cafe!
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Search + Category bar */}
       <div className="sticky top-14 z-30 bg-background/95 backdrop-blur-md border-b border-border/60">

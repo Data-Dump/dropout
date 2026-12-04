@@ -97,6 +97,10 @@ interface RestaurantContextType {
   deleteStaff: (id: string) => void;
   toggleStaffDuty: (id: string) => void;
 
+  // Cafe Operational Settings
+  isOrderingEnabled: boolean;
+  toggleOrderingEnabled: (enabled: boolean) => Promise<boolean>;
+
   // Admin Auth & Role
   isAdminAuthenticated: boolean;
   isAuthChecking: boolean;
@@ -162,6 +166,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
   const [staff, setStaff] = useState<StaffMember[]>(INITIAL_STAFF);
   const [currentStaff, setCurrentStaff] = useState<StaffMember | null>(null);
   const [isAdminAuthenticated, setIsAdminAuthenticated] = useState<boolean>(false);
+  const [isOrderingEnabled, setIsOrderingEnabled] = useState<boolean>(true);
   const [isAuthChecking, setIsAuthChecking] = useState<boolean>(true);
   const [adminRole, setAdminRole] = useState<AdminRole>(null);
   const [isHydrated, setIsHydrated] = useState(false);
@@ -653,21 +658,41 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
       }
     };
 
+    const syncSettings = async () => {
+      try {
+        const res = await fetch("/api/settings", { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          if (isMounted && typeof data?.isOrderingEnabled === "boolean") {
+            setIsOrderingEnabled(data.isOrderingEnabled);
+          }
+        }
+      } catch {
+        // ignore
+      }
+    };
+
     // Initial sync
     syncCategories();
     syncTables();
     syncMenuItems();
     syncOrders();
+    syncSettings();
 
     // Background polling every 4 seconds (Realtime & focus handle instant updates)
     const pollingTimer = setInterval(() => {
       syncOrders(true);
     }, 4000);
 
+    const settingsTimer = setInterval(() => {
+      syncSettings();
+    }, 12000);
+
     // 2. Immediate sync on window focus and tab visibility change
     const handleVisibilitySync = () => {
       if (document.visibilityState === "visible") {
         syncOrders(true);
+        syncSettings();
       }
     };
 
@@ -690,6 +715,13 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
             { event: "*", schema: "public", table: "restaurant_tables" },
             async () => {
               syncTables();
+            }
+          )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "cafe_settings" },
+            async () => {
+              syncSettings();
             }
           )
           .on(
@@ -726,6 +758,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     return () => {
       isMounted = false;
       clearInterval(pollingTimer);
+      clearInterval(settingsTimer);
       window.removeEventListener("focus", handleVisibilitySync);
       document.removeEventListener("visibilitychange", handleVisibilitySync);
       if (supabase && realtimeChannel) {
@@ -1504,6 +1537,34 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     );
   };
 
+  const toggleOrderingEnabled = async (enabled: boolean): Promise<boolean> => {
+    const prevVal = isOrderingEnabled;
+    setIsOrderingEnabled(enabled);
+    try {
+      const res = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isOrderingEnabled: enabled }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => null);
+        setIsOrderingEnabled(prevVal);
+        toast.error(err?.error || "Failed to update ordering status");
+        return false;
+      }
+      toast.success(
+        enabled
+          ? "Online ordering is now OPEN! Customers can place orders."
+          : "Online ordering PAUSED — customers will see wrapping up message."
+      );
+      return true;
+    } catch {
+      setIsOrderingEnabled(prevVal);
+      toast.error("Network error updating ordering status");
+      return false;
+    }
+  };
+
   // Admin Auth with Supabase Auth (HttpOnly cookie issued by /api/admin/login)
   const adminLoginWithCredentials = async (account: string, password: string) => {
     try {
@@ -1659,6 +1720,8 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
         updateStaff,
         deleteStaff,
         toggleStaffDuty,
+        isOrderingEnabled,
+        toggleOrderingEnabled,
         isAdminAuthenticated,
         isAuthChecking,
         adminRole,

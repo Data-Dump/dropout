@@ -28,6 +28,7 @@ export default function TableLandingPage() {
     categories,
     cartCount,
     cartTotal,
+    isOrderingEnabled,
   } = useRestaurant();
 
   const validTable = useMemo(() => {
@@ -153,6 +154,16 @@ export default function TableLandingPage() {
   return (
     <div className="min-h-screen bg-background flex flex-col overflow-x-hidden">
       <Navbar onOpenCart={() => setCartOpen(true)} />
+
+      {!isOrderingEnabled && (
+        <div className="bg-amber-50 border-b border-amber-300 px-4 sm:px-6 py-3">
+          <div className="container max-w-6xl mx-auto flex items-center justify-center text-center gap-2 text-amber-950 text-xs sm:text-sm font-bold">
+            <span>
+              We are wrapping up for the day and won&apos;t be taking online orders right now. Thank you for visiting Dropout Cafe!
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Table banner */}
       <div className="border-b border-border/60 bg-background px-4 sm:px-6 py-3">

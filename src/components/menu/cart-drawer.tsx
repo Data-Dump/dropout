@@ -38,9 +38,13 @@ export function CartDrawer({
     cartTotal,
     selectedTable,
     clearCart,
+    isOrderingEnabled,
   } = useRestaurant();
 
   const handleProceed = () => {
+    if (!isOrderingEnabled) {
+      return;
+    }
     if (!selectedTable) {
       onSelectTable();
       return;
@@ -274,6 +278,12 @@ export function CartDrawer({
               </div>
             </div>
 
+            {!isOrderingEnabled && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-950">
+                We are wrapping up and won&apos;t be taking online orders right now.
+              </div>
+            )}
+
             <div className="flex items-center gap-2 pt-1">
               <Button
                 variant="outline"
@@ -286,9 +296,16 @@ export function CartDrawer({
 
               <Button
                 onClick={handleProceed}
-                className="flex-1 h-11 rounded-xl text-xs sm:text-sm font-bold gap-2 shadow"
+                disabled={!isOrderingEnabled}
+                className="flex-1 h-11 rounded-xl text-xs sm:text-sm font-bold gap-2 shadow disabled:opacity-50"
               >
-                <span>{selectedTable ? "Proceed to Checkout" : "Select Table & Order"}</span>
+                <span>
+                  {!isOrderingEnabled
+                    ? "Orders Paused"
+                    : selectedTable
+                    ? "Proceed to Checkout"
+                    : "Select Table & Order"}
+                </span>
                 <ArrowRight className="h-4 w-4" />
               </Button>
             </div>

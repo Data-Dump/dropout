@@ -35,8 +35,13 @@ export const OrderTicketCard = React.memo(function OrderTicketCard({
 
   const createdTime = new Date(order.createdAt).getTime();
   const elapsedMinutes = Math.max(0, Math.floor((nowMs - createdTime) / 60000));
-  const isDelayed = elapsedMinutes >= 20 && status !== "READY" && status !== "SERVED" && status !== "COMPLETED";
-  const isUrgent = elapsedMinutes >= 15 && !isDelayed;
+  const isDelayed =
+    elapsedMinutes >= 20 &&
+    status !== "READY" &&
+    status !== "SERVED" &&
+    status !== "COMPLETED" &&
+    status !== "CANCELLED";
+  const isUrgent = elapsedMinutes >= 15 && !isDelayed && status !== "CANCELLED";
 
   const toggleItemChecked = (itemId: string) => {
     setCheckedItemIds((prev) => {
@@ -56,6 +61,8 @@ export const OrderTicketCard = React.memo(function OrderTicketCard({
       ? "border-2 border-orange-500 bg-white shadow-sm"
       : status === "READY"
       ? "border-2 border-emerald-500 bg-emerald-50/40 shadow-sm"
+      : status === "CANCELLED"
+      ? "border-2 border-rose-500 bg-rose-50/70 shadow-sm"
       : isDelayed
       ? "border-2 border-rose-500 bg-rose-50/30 shadow-sm"
       : "border border-stone-200 bg-white";
@@ -126,8 +133,8 @@ export const OrderTicketCard = React.memo(function OrderTicketCard({
               </span>
             )}
             {status === "CANCELLED" && (
-              <span className="inline-block rounded-lg bg-rose-600 text-white font-bold px-3 py-1.5 text-xs uppercase">
-                Cancelled
+              <span className="inline-block rounded-lg bg-rose-600 text-white font-black px-3 py-1.5 text-xs uppercase tracking-wide">
+                Cancelled — Do Not Cook
               </span>
             )}
           </div>
@@ -182,7 +189,11 @@ export const OrderTicketCard = React.memo(function OrderTicketCard({
                     <DietBadge type={item.dietType} size="sm" />
                     <span
                       className={`font-extrabold text-base leading-snug ${
-                        isChecked ? "line-through text-stone-400" : "text-stone-900"
+                        status === "CANCELLED"
+                          ? "line-through text-rose-800/75"
+                          : isChecked
+                          ? "line-through text-stone-400"
+                          : "text-stone-900"
                       }`}
                     >
                       {item.name}

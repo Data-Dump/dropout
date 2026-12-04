@@ -24,7 +24,7 @@ interface MenuItemModalProps {
 }
 
 export function MenuItemModal({ item, open, onOpenChange }: MenuItemModalProps) {
-  const { addToCart } = useRestaurant();
+  const { addToCart, isOrderingEnabled } = useRestaurant();
   const [quantity, setQuantity] = useState(1);
   const [selectedVariant, setSelectedVariant] = useState<MenuItemVariant | undefined>(undefined);
   const [selectedAddOns, setSelectedAddOns] = useState<AddOnOption[]>([]);
@@ -62,6 +62,10 @@ export function MenuItemModal({ item, open, onOpenChange }: MenuItemModalProps) 
   const totalPrice = unitPrice * quantity;
 
   const handleAddToCart = () => {
+    if (!isOrderingEnabled) {
+      toast.error("We are wrapping up and won't be taking online orders right now.");
+      return;
+    }
     addToCart(item, quantity, selectedAddOns, instructions.trim() || undefined, selectedVariant);
     toast.success(
       `Added ${quantity}x ${item.name}${selectedVariant ? ` (${selectedVariant.name})` : ""} to order`,
@@ -308,12 +312,14 @@ export function MenuItemModal({ item, open, onOpenChange }: MenuItemModalProps) 
           {/* Add Button */}
           <Button
             onClick={handleAddToCart}
-            disabled={!item.isAvailable}
+            disabled={!item.isAvailable || !isOrderingEnabled}
             className="flex-1 h-12 gap-2 text-sm font-bold rounded-xl shadow-md"
           >
             <ShoppingBag className="h-4 w-4" />
             <span>
-              {item.isAvailable
+              {!isOrderingEnabled
+                ? "Orders Paused (Wrapping Up)"
+                : item.isAvailable
                 ? `Add ${quantity > 1 ? `${quantity} ` : ""}to Order • ${formatCurrency(totalPrice)}`
                 : "Sold Out"}
             </span>

@@ -5,7 +5,7 @@ import {
   isDirectBrowserDocumentRequest,
   directBrowserBlockedResponse,
 } from "@/lib/auth/staff-session";
-import { safeServerError } from "@/lib/security/sanitize";
+import { isValidUuid, safeServerError } from "@/lib/security/sanitize";
 import { normalizeOrderStatus, normalizePaymentStatus, paiseToRupees, TableNumber } from "@/lib/utils";
 import { PaymentMethod, PaymentStatus } from "@/types";
 
@@ -111,7 +111,7 @@ export async function GET(req: NextRequest) {
 
     if (error) {
       console.error("Error querying payments history:", error);
-      return NextResponse.json({ error: error.message }, { status: 500 });
+      return NextResponse.json({ error: safeServerError(error, "Failed to query payments history") }, { status: 500 });
     }
 
     const formatted: AdminPaymentTransaction[] = (paymentsData || []).map((row) => {
@@ -214,32 +214,34 @@ export async function PATCH(req: NextRequest) {
     const supabaseAdmin = getSupabaseAdminClient();
 
     if (supabaseAdmin) {
-      if (paymentId) {
+      if (paymentId && isValidUuid(paymentId)) {
         await supabaseAdmin.from("payments").update({
-          status: canonicalStatus.toLowerCase(),
+          status: canonicalStatus,
           settled_at: canonicalStatus === "PAID" ? new Date().toISOString() : null,
           updated_at: new Date().toISOString(),
-        }).eq("id", paymentId);
+        }).eq("id", paymentId.trim());
       }
 
       if (orderId) {
-        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderId);
+        const isUuid = isValidUuid(orderId);
         let foundOrderId = orderId;
         if (!isUuid) {
           const { data: ord } = await supabaseAdmin.from("orders").select("id").eq("order_number", orderId).maybeSingle();
           if (ord?.id) foundOrderId = ord.id;
         }
 
-        await supabaseAdmin.from("payments").update({
-          status: canonicalStatus.toLowerCase(),
-          settled_at: canonicalStatus === "PAID" ? new Date().toISOString() : null,
-          updated_at: new Date().toISOString(),
-        }).eq("order_id", foundOrderId);
+        if (isValidUuid(foundOrderId)) {
+          await supabaseAdmin.from("payments").update({
+            status: canonicalStatus,
+            settled_at: canonicalStatus === "PAID" ? new Date().toISOString() : null,
+            updated_at: new Date().toISOString(),
+          }).eq("order_id", foundOrderId);
 
-        await supabaseAdmin.from("orders").update({
-          payment_status: canonicalStatus,
-          updated_at: new Date().toISOString(),
-        }).eq("id", foundOrderId);
+          await supabaseAdmin.from("orders").update({
+            payment_status: canonicalStatus,
+            updated_at: new Date().toISOString(),
+          }).eq("id", foundOrderId);
+        }
       }
     }
 

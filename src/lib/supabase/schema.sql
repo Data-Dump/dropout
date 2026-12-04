@@ -310,29 +310,22 @@ CREATE POLICY "Staff manage menu addons" ON public.menu_addons
     FOR ALL USING (public.is_staff());
 
 -- 6.5 ORDERS & ORDER ITEMS
--- Public customers can read orders (e.g. for live tracking screen /order/[orderId])
-CREATE POLICY "Public view order by ID" ON public.orders
-    FOR SELECT USING (TRUE);
+-- All reads/writes go through server-side Next.js API routes (service_role) or authenticated staff.
+CREATE POLICY "Staff view orders" ON public.orders
+    FOR SELECT USING (public.is_staff());
 
--- Orders can be inserted through server-side validated API (service_role or authenticated)
-CREATE POLICY "Server insert orders" ON public.orders
-    FOR INSERT WITH CHECK (TRUE);
+CREATE POLICY "Staff manage orders" ON public.orders
+    FOR ALL USING (public.is_staff()) WITH CHECK (public.is_staff());
 
-CREATE POLICY "Staff update orders" ON public.orders
-    FOR UPDATE USING (public.is_staff() OR auth.role() = 'anon');
+CREATE POLICY "Staff view order items" ON public.order_items
+    FOR SELECT USING (public.is_staff());
 
-CREATE POLICY "Public view order items" ON public.order_items
-    FOR SELECT USING (TRUE);
+CREATE POLICY "Staff manage order items" ON public.order_items
+    FOR ALL USING (public.is_staff()) WITH CHECK (public.is_staff());
 
-CREATE POLICY "Server insert order items" ON public.order_items
-    FOR INSERT WITH CHECK (TRUE);
-
--- 6.6 PAYMENTS
-CREATE POLICY "Public view payment for own order" ON public.payments
-    FOR SELECT USING (TRUE);
-
-CREATE POLICY "Staff and Server manage payments" ON public.payments
-    FOR ALL USING (TRUE);
+-- 6.6 PAYMENTS (Strict staff / server service_role access only)
+CREATE POLICY "Staff manage payments" ON public.payments
+    FOR ALL USING (public.is_staff()) WITH CHECK (public.is_staff());
 
 -- ==============================================================================
 -- 7. SUPABASE REALTIME REPLICATION SETUP

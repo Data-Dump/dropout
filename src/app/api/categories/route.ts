@@ -5,7 +5,7 @@ import {
   isDirectBrowserDocumentRequest,
   directBrowserBlockedResponse,
 } from "@/lib/auth/staff-session";
-import { safeServerError } from "@/lib/security/sanitize";
+import { isValidUuid, safeServerError, sanitizeText } from "@/lib/security/sanitize";
 
 export const dynamic = "force-dynamic";
 
@@ -38,7 +38,7 @@ export async function GET(req: NextRequest) {
       .order("created_at", { ascending: true });
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
+      return NextResponse.json({ error: safeServerError(error, "Failed to fetch categories") }, { status: 500 });
     }
 
     const categories = (data || []).map((c) => ({
@@ -72,8 +72,11 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const name = String(body?.name || "").trim();
-    const slug = String(body?.slug || name.toLowerCase().replace(/[^a-z0-9]+/g, "-")).trim();
+    const name = sanitizeText(body?.name, 80);
+    const slug = sanitizeText(body?.slug || name, 80)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
 
     if (!name || !slug) {
       return NextResponse.json({ error: "Category name and slug are required" }, { status: 400 });
@@ -84,15 +87,15 @@ export async function POST(req: NextRequest) {
       .insert({
         name,
         slug,
-        description: body?.description ? String(body.description).trim() : null,
-        display_order: Number(body?.displayOrder) || 1,
+        description: sanitizeText(body?.description, 250) || null,
+        display_order: Math.max(0, Math.min(999, Number(body?.displayOrder) || 1)),
         is_active: true,
       })
       .select()
       .single();
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
+      return NextResponse.json({ error: safeServerError(error, "Failed to create category") }, { status: 500 });
     }
 
     return NextResponse.json({
@@ -131,10 +134,10 @@ export async function PATCH(req: NextRequest) {
     // Batch reorder support
     if (Array.isArray(body?.reorder)) {
       for (const item of body.reorder as Array<{ id: string; displayOrder: number }>) {
-        if (item.id && item.id.length === 36) {
+        if (isValidUuid(item.id)) {
           await supabaseAdmin
             .from("menu_categories")
-            .update({ display_order: Number(item.displayOrder) || 1 })
+            .update({ display_order: Math.max(0, Math.min(999, Number(item.displayOrder) || 1)) })
             .eq("id", item.id);
         }
       }
@@ -146,12 +149,19 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "Missing category id" }, { status: 400 });
     }
 
-    if (id.length === 36) {
+    if (isValidUuid(id)) {
       const payload: Record<string, unknown> = { updated_at: new Date().toISOString() };
-      if (updates.name !== undefined) payload.name = String(updates.name).trim();
-      if (updates.slug !== undefined) payload.slug = String(updates.slug).trim();
-      if (updates.description !== undefined) payload.description = updates.description ? String(updates.description).trim() : null;
-      if (updates.displayOrder !== undefined) payload.display_order = Number(updates.displayOrder) || 1;
+      if (updates.name !== undefined) payload.name = sanitizeText(updates.name, 80);
+      if (updates.slug !== undefined) {
+        payload.slug = sanitizeText(updates.slug, 80)
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "");
+      }
+      if (updates.description !== undefined) payload.description = sanitizeText(updates.description, 250) || null;
+      if (updates.displayOrder !== undefined) {
+        payload.display_order = Math.max(0, Math.min(999, Number(updates.displayOrder) || 1));
+      }
 
       const { error } = await supabaseAdmin
         .from("menu_categories")
@@ -159,7 +169,7 @@ export async function PATCH(req: NextRequest) {
         .eq("id", id);
 
       if (error) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+        return NextResponse.json({ error: safeServerError(error, "Failed to update category") }, { status: 500 });
       }
     }
 
@@ -190,10 +200,10 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "Missing category id" }, { status: 400 });
     }
 
-    if (id.length === 36) {
+    if (isValidUuid(id)) {
       const { error } = await supabaseAdmin.from("menu_categories").delete().eq("id", id);
       if (error) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+        return NextResponse.json({ error: safeServerError(error, "Failed to delete category") }, { status: 500 });
       }
     }
 

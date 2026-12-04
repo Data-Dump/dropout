@@ -5,7 +5,8 @@ import {
   isDirectBrowserDocumentRequest,
   directBrowserBlockedResponse,
 } from "@/lib/auth/staff-session";
-import { safeServerError } from "@/lib/security/sanitize";
+import { safeServerError, sanitizeText } from "@/lib/security/sanitize";
+import { normalizeTableNumber } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -37,7 +38,7 @@ export async function GET(req: NextRequest) {
       .eq("is_active", true);
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
+      return NextResponse.json({ error: safeServerError(error, "Failed to load tables") }, { status: 500 });
     }
 
     const sorted = [...(data || [])].sort((a, b) => {
@@ -69,14 +70,15 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const tableNumber = String(body?.tableNumber || "").trim();
+    const rawTable = sanitizeText(body?.tableNumber, 30);
+    const tableNumber = normalizeTableNumber(rawTable) || rawTable;
     const capacity = Math.max(1, Math.min(30, Number(body?.capacity) || 4));
 
     if (!tableNumber) {
       return NextResponse.json({ error: "tableNumber is required" }, { status: 400 });
     }
 
-    const slug = tableNumber.toLowerCase().replace(/\s+/g, "-");
+    const slug = tableNumber.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
     const { error } = await supabaseAdmin.from("restaurant_tables").upsert(
       {
         table_number: tableNumber,
@@ -89,7 +91,7 @@ export async function POST(req: NextRequest) {
     );
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
+      return NextResponse.json({ error: safeServerError(error, "Failed to save table") }, { status: 500 });
     }
 
     return NextResponse.json({ success: true, tableNumber, capacity });
@@ -114,7 +116,8 @@ export async function PATCH(req: NextRequest) {
     }
 
     const body = await req.json();
-    const tableNumber = String(body?.tableNumber || "").trim();
+    const rawTable = sanitizeText(body?.tableNumber, 30);
+    const tableNumber = normalizeTableNumber(rawTable) || rawTable;
     const capacity = Math.max(1, Math.min(30, Number(body?.capacity) || 4));
 
     if (!tableNumber) {
@@ -127,7 +130,7 @@ export async function PATCH(req: NextRequest) {
       .eq("table_number", tableNumber);
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
+      return NextResponse.json({ error: safeServerError(error, "Failed to update table") }, { status: 500 });
     }
 
     return NextResponse.json({ success: true, tableNumber, capacity });
@@ -152,7 +155,8 @@ export async function DELETE(req: NextRequest) {
     }
 
     const { searchParams } = new URL(req.url);
-    const tableNumber = searchParams.get("tableNumber")?.trim();
+    const rawTable = sanitizeText(searchParams.get("tableNumber"), 30);
+    const tableNumber = normalizeTableNumber(rawTable) || rawTable;
     if (!tableNumber) {
       return NextResponse.json({ error: "tableNumber is required" }, { status: 400 });
     }
@@ -163,7 +167,7 @@ export async function DELETE(req: NextRequest) {
       .eq("table_number", tableNumber);
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
+      return NextResponse.json({ error: safeServerError(error, "Failed to deactivate table") }, { status: 500 });
     }
 
     return NextResponse.json({ success: true, tableNumber });

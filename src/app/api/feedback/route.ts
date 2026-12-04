@@ -6,7 +6,7 @@ import {
   directBrowserBlockedResponse,
 } from "@/lib/auth/staff-session";
 import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
-import { sanitizeText, safeServerError } from "@/lib/security/sanitize";
+import { sanitizeText, safeServerError, isValidUuid } from "@/lib/security/sanitize";
 import { normalizeTableNumber } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -120,7 +120,7 @@ export async function POST(req: NextRequest) {
           { status: 503 }
         );
       }
-      return NextResponse.json({ error: error.message }, { status: 500 });
+      return NextResponse.json({ error: safeServerError(error, "Failed to submit feedback") }, { status: 500 });
     }
 
     return NextResponse.json(
@@ -174,7 +174,7 @@ export async function GET(req: NextRequest) {
       if (error.code === "42P01" || error.message?.includes("table_feedback")) {
         return NextResponse.json({ feedback: [], needsMigration: true });
       }
-      return NextResponse.json({ error: error.message }, { status: 500 });
+      return NextResponse.json({ error: safeServerError(error, "Failed to fetch feedback") }, { status: 500 });
     }
 
     const feedback: FeedbackEntry[] = (data || []).map((row) => ({
@@ -223,14 +223,14 @@ export async function PATCH(req: NextRequest) {
         .eq("is_resolved", false);
 
       if (error) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+        return NextResponse.json({ error: safeServerError(error, "Failed to update feedback") }, { status: 500 });
       }
       return NextResponse.json({ success: true });
     }
 
     const id = sanitizeText(body?.id, 80);
-    if (!id) {
-      return NextResponse.json({ error: "Feedback id is required" }, { status: 400 });
+    if (!isValidUuid(id)) {
+      return NextResponse.json({ error: "Valid feedback UUID id is required" }, { status: 400 });
     }
 
     const { error } = await supabaseAdmin
@@ -239,7 +239,7 @@ export async function PATCH(req: NextRequest) {
       .eq("id", id);
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
+      return NextResponse.json({ error: safeServerError(error, "Failed to update feedback") }, { status: 500 });
     }
 
     return NextResponse.json({ success: true });
@@ -269,8 +269,8 @@ export async function DELETE(req: NextRequest) {
 
     const { searchParams } = new URL(req.url);
     const id = searchParams.get("id")?.trim();
-    if (!id) {
-      return NextResponse.json({ error: "Feedback id is required" }, { status: 400 });
+    if (!isValidUuid(id)) {
+      return NextResponse.json({ error: "Valid feedback UUID id is required" }, { status: 400 });
     }
 
     const { error } = await supabaseAdmin
@@ -279,7 +279,7 @@ export async function DELETE(req: NextRequest) {
       .eq("id", id);
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
+      return NextResponse.json({ error: safeServerError(error, "Failed to delete feedback") }, { status: 500 });
     }
 
     return NextResponse.json({ success: true });

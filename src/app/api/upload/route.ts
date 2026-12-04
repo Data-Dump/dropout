@@ -5,12 +5,14 @@ import { safeServerError } from "@/lib/security/sanitize";
 
 export const dynamic = "force-dynamic";
 
-const ALLOWED_MIME_TYPES = new Set([
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-  "image/avif",
-]);
+const MIME_EXTENSION_MAP: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/avif": "avif",
+};
+
+const ALLOWED_MIME_TYPES = new Set(Object.keys(MIME_EXTENSION_MAP));
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
 
 export async function POST(req: NextRequest) {
@@ -49,8 +51,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const extension = (file.name.split(".").pop() || "jpg").replace(/[^a-zA-Z0-9]/g, "").toLowerCase() || "jpg";
-    const sanitizedName = file.name.replace(/\.[^/.]+$/, "").replace(/[^a-zA-Z0-9]/g, "-").toLowerCase().slice(0, 50);
+    const extension = MIME_EXTENSION_MAP[file.type] || "jpg";
+    const sanitizedName = file.name.replace(/\.[^/.]+$/, "").replace(/[^a-zA-Z0-9]/g, "-").toLowerCase().slice(0, 50) || "image";
     const filePath = `items/${Date.now()}-${sanitizedName}.${extension}`;
 
     const arrayBuffer = await file.arrayBuffer();

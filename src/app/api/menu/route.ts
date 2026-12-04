@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { getStaffSessionFromRequest, isDirectBrowserDocumentRequest, directBrowserBlockedResponse } from "@/lib/auth/staff-session";
-import { safeServerError } from "@/lib/security/sanitize";
+import { isValidUuid, safeServerError, sanitizeImageUrl, sanitizeText } from "@/lib/security/sanitize";
 import { paiseToRupees, rupeesToPaise } from "@/lib/utils";
 import { MenuItem, MenuItemVariant, AddOnOption, AddOnGroup, DietType } from "@/types";
 
@@ -55,7 +55,7 @@ export async function GET(req: NextRequest) {
 
     if (itemsRes.error) {
       console.warn("Supabase menu_items query error:", itemsRes.error);
-      return NextResponse.json({ error: itemsRes.error.message }, { status: 500 });
+      return NextResponse.json({ error: safeServerError(itemsRes.error, "Failed to load menu") }, { status: 500 });
     }
 
     const rawItems = itemsRes.data || [];
@@ -150,37 +150,43 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const item = body as Omit<MenuItem, "id">;
 
-    if (!item.name || typeof item.price !== "number" || item.price < 0) {
+    const cleanName = sanitizeText(item.name, 140);
+    if (!cleanName || typeof item.price !== "number" || !Number.isFinite(item.price) || item.price < 0) {
       return NextResponse.json({ error: "Invalid item name or price" }, { status: 400 });
     }
 
-    const comboTags = (item.comboIncludes || []).map((c) => `combo:${c}`);
-    const baseTags = (item.tags || []).filter((t) => !t.startsWith("combo:") && t !== "is_combo");
+    const comboTags = (item.comboIncludes || [])
+      .map((c) => sanitizeText(c, 80))
+      .filter(Boolean)
+      .map((c) => `combo:${c}`);
+    const baseTags = (item.tags || [])
+      .map((t) => sanitizeText(t, 60))
+      .filter((t) => t && !t.startsWith("combo:") && t !== "is_combo");
     const finalTags = item.isCombo || comboTags.length > 0
       ? [...baseTags, "is_combo", ...comboTags]
       : baseTags;
 
-    let finalImageUrl = (item.imageUrl || "").trim();
-    if (finalImageUrl && !finalImageUrl.startsWith("/") && !finalImageUrl.startsWith("http://") && !finalImageUrl.startsWith("https://")) {
-      finalImageUrl = "/" + finalImageUrl;
-    }
+    const finalImageUrl = sanitizeImageUrl(item.imageUrl);
 
     const { data: createdRow, error: insertError } = await supabaseAdmin
       .from("menu_items")
       .insert({
-        name: item.name.trim(),
-        description: item.description?.trim() || null,
+        name: cleanName,
+        description: sanitizeText(item.description, 400) || null,
         price_paise: rupeesToPaise(item.price),
-        old_price_paise: item.oldPrice ? rupeesToPaise(item.oldPrice) : null,
-        discount_text: item.discountText?.trim() || null,
-        category_id: item.categoryId && item.categoryId.length === 36 ? item.categoryId : null,
+        old_price_paise:
+          item.oldPrice && Number.isFinite(item.oldPrice) && item.oldPrice > 0
+            ? rupeesToPaise(item.oldPrice)
+            : null,
+        discount_text: sanitizeText(item.discountText, 50) || null,
+        category_id: isValidUuid(item.categoryId) ? item.categoryId.trim() : null,
         diet_type: item.dietType || "veg",
-        image_url: finalImageUrl || "/logo.png",
-        portion_size: item.portionSize?.trim() || null,
+        image_url: finalImageUrl,
+        portion_size: sanitizeText(item.portionSize, 50) || null,
         is_available: item.isAvailable ?? true,
         is_bestseller: item.isBestseller ?? false,
         is_chef_special: item.isChefSpecial ?? false,
-        preparation_time_minutes: item.preparationTimeMinutes || 15,
+        preparation_time_minutes: Math.max(1, Math.min(180, Number(item.preparationTimeMinutes) || 15)),
         tags: finalTags,
       })
       .select()
@@ -188,7 +194,7 @@ export async function POST(req: NextRequest) {
 
     if (insertError) {
       console.error("Error creating menu item in Supabase:", insertError);
-      return NextResponse.json({ error: insertError.message }, { status: 500 });
+      return NextResponse.json({ error: safeServerError(insertError, "Failed to create menu item") }, { status: 500 });
     }
 
     const itemId = createdRow.id;
@@ -263,39 +269,51 @@ export async function PATCH(req: NextRequest) {
       updated_at: new Date().toISOString(),
     };
 
-    if (updates.name !== undefined) payload.name = updates.name.trim();
-    if (updates.description !== undefined) payload.description = updates.description?.trim() || null;
-    if (updates.price !== undefined) payload.price_paise = rupeesToPaise(updates.price);
-    if (updates.oldPrice !== undefined) payload.old_price_paise = updates.oldPrice ? rupeesToPaise(updates.oldPrice) : null;
-    if (updates.discountText !== undefined) payload.discount_text = updates.discountText?.trim() || null;
+    if (updates.name !== undefined) payload.name = sanitizeText(updates.name, 140);
+    if (updates.description !== undefined) payload.description = sanitizeText(updates.description, 400) || null;
+    if (updates.price !== undefined) {
+      const p = Number(updates.price);
+      if (!Number.isFinite(p) || p < 0) {
+        return NextResponse.json({ error: "Invalid price" }, { status: 400 });
+      }
+      payload.price_paise = rupeesToPaise(p);
+    }
+    if (updates.oldPrice !== undefined) {
+      const op = Number(updates.oldPrice);
+      payload.old_price_paise = updates.oldPrice && Number.isFinite(op) && op > 0 ? rupeesToPaise(op) : null;
+    }
+    if (updates.discountText !== undefined) payload.discount_text = sanitizeText(updates.discountText, 50) || null;
     if (updates.dietType !== undefined) payload.diet_type = updates.dietType;
     if (updates.imageUrl !== undefined) {
-      let finalImg = (updates.imageUrl || "").trim();
-      if (finalImg && !finalImg.startsWith("/") && !finalImg.startsWith("http://") && !finalImg.startsWith("https://")) {
-        finalImg = "/" + finalImg;
-      }
-      payload.image_url = finalImg || "/logo.png";
+      payload.image_url = sanitizeImageUrl(updates.imageUrl);
     }
-    if (updates.portionSize !== undefined) payload.portion_size = updates.portionSize?.trim() || null;
+    if (updates.portionSize !== undefined) payload.portion_size = sanitizeText(updates.portionSize, 50) || null;
     if (updates.isAvailable !== undefined) payload.is_available = Boolean(updates.isAvailable);
     if (updates.isBestseller !== undefined) payload.is_bestseller = Boolean(updates.isBestseller);
     if (updates.isChefSpecial !== undefined) payload.is_chef_special = Boolean(updates.isChefSpecial);
-    if (updates.preparationTimeMinutes !== undefined) payload.preparation_time_minutes = Number(updates.preparationTimeMinutes) || 15;
+    if (updates.preparationTimeMinutes !== undefined) {
+      payload.preparation_time_minutes = Math.max(1, Math.min(180, Number(updates.preparationTimeMinutes) || 15));
+    }
     if (updates.categoryId !== undefined) {
-      payload.category_id = updates.categoryId && updates.categoryId.length === 36 ? updates.categoryId : null;
+      payload.category_id = isValidUuid(updates.categoryId) ? updates.categoryId.trim() : null;
     }
 
     if (updates.tags !== undefined || updates.comboIncludes !== undefined || updates.isCombo !== undefined) {
-      const comboTags = (updates.comboIncludes || []).map((c: string) => `combo:${c}`);
+      const comboTags = (updates.comboIncludes || [])
+        .map((c: string) => sanitizeText(c, 80))
+        .filter(Boolean)
+        .map((c: string) => `combo:${c}`);
       const currentTags: string[] = updates.tags || [];
-      const baseTags = currentTags.filter((t: string) => !t.startsWith("combo:") && t !== "is_combo");
+      const baseTags = currentTags
+        .map((t: string) => sanitizeText(t, 60))
+        .filter((t: string) => t && !t.startsWith("combo:") && t !== "is_combo");
       payload.tags = updates.isCombo || comboTags.length > 0
         ? [...baseTags, "is_combo", ...comboTags]
         : baseTags;
     }
 
-    // Only update menu_items if it's a UUID (database item)
-    if (id.length === 36) {
+    // Only update menu_items if it's a valid UUID (database item)
+    if (isValidUuid(id)) {
       const { error: updateError } = await supabaseAdmin
         .from("menu_items")
         .update(payload)
@@ -303,7 +321,7 @@ export async function PATCH(req: NextRequest) {
 
       if (updateError) {
         console.error("Error updating menu_items row:", updateError);
-        return NextResponse.json({ error: updateError.message }, { status: 500 });
+        return NextResponse.json({ error: safeServerError(updateError, "Failed to update menu item") }, { status: 500 });
       }
 
       // Sync variants if provided
@@ -377,7 +395,7 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "Missing item id" }, { status: 400 });
     }
 
-    if (id.length === 36) {
+    if (isValidUuid(id)) {
       // Delete variants and addons first (in case cascading delete is not configured)
       await supabaseAdmin.from("menu_variants").delete().eq("menu_item_id", id);
       await supabaseAdmin.from("menu_addons").delete().eq("menu_item_id", id);
@@ -385,7 +403,7 @@ export async function DELETE(req: NextRequest) {
 
       if (delError) {
         console.error("Error deleting menu item:", delError);
-        return NextResponse.json({ error: delError.message }, { status: 500 });
+        return NextResponse.json({ error: safeServerError(delError, "Failed to delete menu item") }, { status: 500 });
       }
     }
 

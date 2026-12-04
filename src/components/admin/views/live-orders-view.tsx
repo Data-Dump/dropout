@@ -206,10 +206,10 @@ export function LiveOrdersView() {
               <button
                 onClick={handleSilence}
                 className="px-3 py-1.5 rounded-xl border border-rose-500 bg-rose-600 hover:bg-rose-700 text-white text-xs font-black transition-all flex items-center gap-1.5 animate-pulse shadow-md active:scale-95"
-                title="Silence active 10s kitchen alarm"
+                title="Silence active 4-chime alert"
               >
                 <VolumeX className="h-3.5 w-3.5" />
-                <span>Silence Bell (10s)</span>
+                <span>Silence Chime</span>
               </button>
             ) : (
               <button
@@ -219,9 +219,9 @@ export function LiveOrdersView() {
                   if (next) {
                     unlockAudioContext();
                     setIsRinging(true);
-                    playNewOrderChime();
-                    setTimeout(() => setIsRinging(false), 10500);
-                    toast.success("🔔 10s Order chime enabled");
+                    playNewOrderChime("admin");
+                    setTimeout(() => setIsRinging(false), 3000);
+                    toast.success("🔔 4-chime counter alert enabled");
                   } else {
                     stopNewOrderChime();
                     setIsRinging(false);
@@ -236,7 +236,7 @@ export function LiveOrdersView() {
                 title={soundEnabled ? "Mute audio chimes" : "Enable audio chimes"}
               >
                 {soundEnabled ? <Volume2 className="h-3.5 w-3.5 text-emerald-600" /> : <VolumeX className="h-3.5 w-3.5" />}
-                <span>{soundEnabled ? "10s Chime ON" : "Muted"}</span>
+                <span>{soundEnabled ? "Chime ON" : "Muted"}</span>
               </button>
             )}
 
@@ -244,10 +244,10 @@ export function LiveOrdersView() {
               <button
                 onClick={handleTestSound}
                 className="px-2.5 py-1.5 rounded-xl border border-border bg-card hover:bg-secondary text-xs font-bold text-foreground transition-all flex items-center gap-1 shrink-0 active:scale-95"
-                title="Test 10-Second Loud Kitchen Chime"
+                title="Test 4-Chime Counter Alert"
               >
                 <Bell className="h-3.5 w-3.5 text-primary" />
-                <span className="hidden sm:inline">Test Bell (10s)</span>
+                <span className="hidden sm:inline">Test Chime</span>
               </button>
             )}
           </div>

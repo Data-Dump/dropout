@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { getStaffSessionFromRequest, isDirectBrowserDocumentRequest, directBrowserBlockedResponse } from "@/lib/auth/staff-session";
 import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
-import { sanitizeText, sanitizePhone, safeServerError } from "@/lib/security/sanitize";
+import { sanitizeText, sanitizePhone, safeServerError, isValidUuid, escapeLikePattern } from "@/lib/security/sanitize";
 import {
   normalizeTableNumber,
   normalizeOrderStatus,
@@ -144,7 +144,7 @@ export async function POST(req: NextRequest) {
       const { data: activeTableRow, error: tableCheckErr } = await supabaseAdmin
         .from("restaurant_tables")
         .select("id, table_number, is_active")
-        .ilike("table_number", lookupName)
+        .ilike("table_number", escapeLikePattern(lookupName))
         .eq("is_active", true)
         .maybeSingle();
 
@@ -264,6 +264,7 @@ export async function POST(req: NextRequest) {
       is_available: boolean;
       description?: string;
       tags?: string[];
+      category?: { name?: string } | Array<{ name?: string }> | null;
       menu_variants?: Array<{
         id: string;
         name: string;
@@ -280,8 +281,11 @@ export async function POST(req: NextRequest) {
 
     const dbMenuItemsMap = new Map<string, DbMenuItemWithRelations>();
     if (supabaseAdmin) {
-      const itemIds = body.items.map((i) => i.menuItemId).filter(Boolean);
-      if (itemIds.length > 0) {
+      const uuidItemIds = body.items
+        .map((i) => i.menuItemId)
+        .filter((id): id is string => isValidUuid(id));
+
+      if (uuidItemIds.length > 0) {
         try {
           const { data: dbItems } = await supabaseAdmin
             .from("menu_items")
@@ -291,10 +295,12 @@ export async function POST(req: NextRequest) {
               price_paise,
               diet_type,
               is_available,
+              tags,
+              category:menu_categories (name),
               menu_variants (id, name, price_paise, is_available),
               menu_addons (id, name, price_paise, is_available)
             `)
-            .in("id", itemIds);
+            .in("id", uuidItemIds);
 
           if (dbItems) {
             dbItems.forEach((it) => dbMenuItemsMap.set(it.id, it as unknown as DbMenuItemWithRelations));
@@ -322,7 +328,10 @@ export async function POST(req: NextRequest) {
     }[] = [];
 
     for (const rawItem of body.items) {
-      const quantity = Math.max(1, Math.floor(rawItem.quantity || 1));
+      const parsedQty = Number(rawItem.quantity);
+      const quantity = Number.isFinite(parsedQty)
+        ? Math.min(100, Math.max(1, Math.floor(parsedQty)))
+        : 1;
       let basePricePaise = 0;
       let itemName = rawItem.name || "Item";
       let dietType: DietType = rawItem.dietType || "veg";
@@ -420,25 +429,27 @@ export async function POST(req: NextRequest) {
 
       if (Array.isArray(rawItem.selectedAddOns)) {
         for (const addon of rawItem.selectedAddOns) {
+          const cleanAddonName = sanitizeText(addon?.name, 80);
+          if (!cleanAddonName) continue;
           let addPricePaise = 0;
           // Look up in DB addons
           const dbAddon = dbItem?.menu_addons?.find(
-            (a) => a.id === addon.id || a.name.toLowerCase() === addon.name.toLowerCase()
+            (a) => a.id === addon.id || a.name.toLowerCase() === cleanAddonName.toLowerCase()
           );
           if (dbAddon) {
             addPricePaise = Number(dbAddon.price_paise);
           } else {
             const mockAddon = mockItem?.addOnGroups
               ?.flatMap((g) => g.options)
-              .find((a) => a.id === addon.id || a.name.toLowerCase() === addon.name.toLowerCase());
+              .find((a) => a.id === addon.id || a.name.toLowerCase() === cleanAddonName.toLowerCase());
             if (mockAddon) {
               addPricePaise = rupeesToPaise(mockAddon.price);
             }
           }
 
           addonsPaise += addPricePaise;
-          formattedAddons.push({ name: addon.name, price_paise: addPricePaise });
-          uiAddons.push({ name: addon.name, price: paiseToRupees(addPricePaise) });
+          formattedAddons.push({ name: cleanAddonName, price_paise: addPricePaise });
+          uiAddons.push({ name: cleanAddonName, price: paiseToRupees(addPricePaise) });
         }
       }
 
@@ -446,9 +457,12 @@ export async function POST(req: NextRequest) {
       const itemTotalPaise = unitTotalPaise * quantity;
       subtotalPaise += itemTotalPaise;
 
+      const dbCatName = Array.isArray(dbItem?.category)
+        ? dbItem?.category[0]?.name
+        : dbItem?.category?.name;
       const isParcel = Boolean(rawItem.isParcel);
       const parcelChargePaisePerUnit = isParcel
-        ? getItemParcelChargePaise(itemName, mockItem?.categoryName, mockItem?.categoryId)
+        ? getItemParcelChargePaise(itemName, dbCatName || mockItem?.categoryName, mockItem?.categoryId)
         : 0;
       const itemParcelPaise = parcelChargePaisePerUnit * quantity;
       packingChargesPaise += itemParcelPaise;
@@ -486,7 +500,7 @@ export async function POST(req: NextRequest) {
         parcelCharge: paiseToRupees(itemParcelPaise),
       });
 
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawItem.menuItemId);
+      const isUuid = isValidUuid(rawItem.menuItemId);
 
       dbOrderItemsToInsert.push({
         menu_item_id: isUuid ? rawItem.menuItemId : null,
@@ -704,6 +718,17 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
 
+    if (!session && singleOrderId) {
+      const ip = getClientIp(req);
+      const rl = checkRateLimit(`get-order:${ip}`, 60, 60 * 1000);
+      if (!rl.allowed) {
+        return NextResponse.json(
+          { error: "Too many requests. Please wait a moment." },
+          { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+        );
+      }
+    }
+
     const supabaseAdmin = getSupabaseAdminClient();
     if (!supabaseAdmin) {
       return NextResponse.json({ orders: [], message: "Supabase not configured, running in local mode" });
@@ -727,7 +752,7 @@ export async function GET(req: NextRequest) {
 
     if (ordersError) {
       console.error("Error fetching orders:", ordersError);
-      return NextResponse.json({ error: ordersError.message }, { status: 500 });
+      return NextResponse.json({ error: safeServerError(ordersError, "Failed to fetch orders") }, { status: 500 });
     }
 
     const formattedOrders: Order[] = (ordersData || []).map((row) => ({
@@ -780,7 +805,7 @@ export async function GET(req: NextRequest) {
       customerName: session ? row.customer_name || undefined : undefined,
       customerPhone: session ? row.customer_phone || undefined : undefined,
       notes: row.notes || undefined,
-      idempotencyKey: row.idempotency_key || undefined,
+      idempotencyKey: session ? row.idempotency_key || undefined : undefined,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     }));

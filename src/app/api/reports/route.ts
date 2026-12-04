@@ -105,6 +105,9 @@ export async function GET(req: NextRequest) {
           ? new Date(`${customEnd}T23:59:59.999+05:30`)
           : new Date(customEnd);
       }
+      if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
+        return NextResponse.json({ error: "Invalid custom date range." }, { status: 400 });
+      }
     } else {
       startDate = getIstStartOfDay(now, 0);
     }

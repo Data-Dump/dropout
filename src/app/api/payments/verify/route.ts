@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { getRazorpayClient } from "@/lib/payments/razorpay";
 import { normalizePaymentStatus, paiseToRupees } from "@/lib/utils";
+import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 import { safeServerError } from "@/lib/security/sanitize";
 import {
   createSupabasePaymentAdapter,
@@ -20,6 +21,15 @@ export const maxDuration = 30;
  */
 export async function GET(req: NextRequest) {
   try {
+    const ip = getClientIp(req);
+    const rl = checkRateLimit(`payments-verify:${ip}`, 60, 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many payment status checks. Please wait a moment." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+      );
+    }
+
     const url = new URL(req.url);
     const orderId = url.searchParams.get("orderId")?.trim() || "";
     const mtx = url.searchParams.get("mtx")?.trim() || "";

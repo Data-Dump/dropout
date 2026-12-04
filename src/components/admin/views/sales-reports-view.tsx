@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from "react";
 import { useRestaurant } from "@/lib/store/restaurant-store";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, getIstDateKey } from "@/lib/utils";
 import { DietBadge } from "@/components/ui/diet-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -25,11 +25,10 @@ export function SalesReportsView() {
   const { adminRole } = useRestaurant();
   const [timeframe, setTimeframe] = useState<"today" | "week" | "month" | "custom">("today");
   const [customStart, setCustomStart] = useState<string>(() => {
-    const d = new Date();
-    d.setDate(d.getDate() - 7);
-    return d.toISOString().split("T")[0];
+    const d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    return getIstDateKey(d);
   });
-  const [customEnd, setCustomEnd] = useState<string>(() => new Date().toISOString().split("T")[0]);
+  const [customEnd, setCustomEnd] = useState<string>(() => getIstDateKey());
 
   const [loading, setLoading] = useState(true);
   const [reportData, setReportData] = useState<SalesReportResponse | null>(null);

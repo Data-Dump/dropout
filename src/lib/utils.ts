@@ -117,3 +117,36 @@ export function getItemParcelChargeRupees(name?: string, categoryName?: string, 
 export function getItemParcelChargePaise(name?: string, categoryName?: string, categoryId?: string): number {
   return isPizzaItem(name, categoryName, categoryId) ? 1500 : 1000;
 }
+
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
+/**
+ * Returns the YYYY-MM-DD calendar date in Indian Standard Time (UTC+05:30).
+ */
+export function getIstDateKey(input: Date | string | number = new Date()): string {
+  const date = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(date.getTime())) return "";
+  const istShifted = new Date(date.getTime() + IST_OFFSET_MS);
+  const yyyy = istShifted.getUTCFullYear();
+  const mm = String(istShifted.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(istShifted.getUTCDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+/**
+ * Returns the UTC Date representing 00:00:00.000 IST on the date (or `daysAgo` days prior).
+ */
+export function getIstStartOfDay(input: Date | string | number = new Date(), daysAgo = 0): Date {
+  const date = input instanceof Date ? input : new Date(input);
+  const istShifted = new Date(date.getTime() + IST_OFFSET_MS);
+  const utcMidnightMs = Date.UTC(
+    istShifted.getUTCFullYear(),
+    istShifted.getUTCMonth(),
+    istShifted.getUTCDate() - daysAgo,
+    0,
+    0,
+    0,
+    0
+  );
+  return new Date(utcMidnightMs - IST_OFFSET_MS);
+}

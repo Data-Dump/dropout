@@ -6,7 +6,7 @@ import {
   directBrowserBlockedResponse,
 } from "@/lib/auth/staff-session";
 import { safeServerError } from "@/lib/security/sanitize";
-import { paiseToRupees, normalizeOrderStatus, normalizePaymentStatus } from "@/lib/utils";
+import { getIstStartOfDay, paiseToRupees, normalizeOrderStatus, normalizePaymentStatus } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
@@ -85,27 +85,28 @@ export async function GET(req: NextRequest) {
     const customStart = url.searchParams.get("startDate");
     const customEnd = url.searchParams.get("endDate");
 
-    // Determine date range in UTC / Local
+    // Determine date range strictly in IST (UTC+05:30) so Today resets cleanly at 12:00 AM IST on Vercel (UTC)
     const now = new Date();
     let startDate: Date;
     let endDate: Date = new Date();
 
     if (timeframe === "today") {
-      startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+      startDate = getIstStartOfDay(now, 0);
     } else if (timeframe === "week") {
-      startDate = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-      startDate.setHours(0, 0, 0, 0);
+      startDate = getIstStartOfDay(now, 7);
     } else if (timeframe === "month") {
-      startDate = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-      startDate.setHours(0, 0, 0, 0);
+      startDate = getIstStartOfDay(now, 30);
     } else if (timeframe === "custom" && customStart) {
-      startDate = new Date(customStart);
+      startDate = /^\d{4}-\d{2}-\d{2}$/.test(customStart)
+        ? new Date(`${customStart}T00:00:00.000+05:30`)
+        : new Date(customStart);
       if (customEnd) {
-        endDate = new Date(customEnd);
-        endDate.setHours(23, 59, 59, 999);
+        endDate = /^\d{4}-\d{2}-\d{2}$/.test(customEnd)
+          ? new Date(`${customEnd}T23:59:59.999+05:30`)
+          : new Date(customEnd);
       }
     } else {
-      startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+      startDate = getIstStartOfDay(now, 0);
     }
 
     const supabaseAdmin = getSupabaseAdminClient();

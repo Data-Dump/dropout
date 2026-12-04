@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useRestaurant } from "@/lib/store/restaurant-store";
-import { formatCurrency, normalizeOrderStatus, normalizePaymentStatus } from "@/lib/utils";
+import { formatCurrency, getIstDateKey, normalizeOrderStatus, normalizePaymentStatus } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { DietBadge } from "@/components/ui/diet-badge";
 import {
@@ -24,6 +24,18 @@ interface OverviewViewProps {
 export function OverviewView({ onNavigateTab }: OverviewViewProps) {
   const { orders, tables, menuItems, updateOrderStatus, updatePaymentStatus, isOrderingEnabled, toggleOrderingEnabled } = useRestaurant();
   const [togglingOrdering, setTogglingOrdering] = useState(false);
+  const [todayIstKey, setTodayIstKey] = useState(() => getIstDateKey());
+
+  // Automatically roll over Today's KPIs at 12:00 AM IST even without a manual refresh
+  useEffect(() => {
+    const syncDayKey = () => {
+      const nextKey = getIstDateKey();
+      setTodayIstKey((prev) => (prev === nextKey ? prev : nextKey));
+    };
+    syncDayKey();
+    const timer = setInterval(syncDayKey, 30000);
+    return () => clearInterval(timer);
+  }, []);
 
   const handleToggleOrdering = async () => {
     setTogglingOrdering(true);
@@ -31,41 +43,44 @@ export function OverviewView({ onNavigateTab }: OverviewViewProps) {
     setTogglingOrdering(false);
   };
 
-  // Metrics calculation
+  // Metrics calculation (scoped to Today's IST calendar day for daily KPIs)
   const metrics = useMemo(() => {
-    const validOrders = orders.filter((o) => normalizeOrderStatus(o.status) !== "CANCELLED");
-    const todaySales = validOrders.reduce((sum, o) => sum + o.total, 0);
-    const todayOrdersCount = orders.length;
+    const todaysOrders = orders.filter((o) => getIstDateKey(o.createdAt) === todayIstKey);
+    const validTodayOrders = todaysOrders.filter(
+      (o) => normalizeOrderStatus(o.status) !== "CANCELLED"
+    );
+    const todaySales = validTodayOrders.reduce((sum, o) => sum + o.total, 0);
+    const todayOrdersCount = todaysOrders.length;
 
     const pendingOrders = orders.filter((o) => {
       const st = normalizeOrderStatus(o.status);
       return ["NEW", "ACCEPTED", "PREPARING", "READY"].includes(st);
     }).length;
 
-    const completedOrders = orders.filter((o) => {
+    const completedOrders = todaysOrders.filter((o) => {
       const st = normalizeOrderStatus(o.status);
       return st === "COMPLETED" || st === "SERVED";
     }).length;
 
-    // Payment breakdown
-    const upiOrders = validOrders.filter((o) => o.paymentMethod === "upi_online");
-    const counterOrders = validOrders.filter((o) => o.paymentMethod === "counter");
+    // Today's payment breakdown
+    const upiOrders = validTodayOrders.filter((o) => o.paymentMethod === "upi_online");
+    const counterOrders = validTodayOrders.filter((o) => o.paymentMethod === "counter");
 
     const upiTotal = upiOrders.reduce((sum, o) => sum + o.total, 0);
     const counterTotal = counterOrders.reduce((sum, o) => sum + o.total, 0);
 
-    const paidTotal = validOrders
+    const paidTotal = validTodayOrders
       .filter((o) => normalizePaymentStatus(o.paymentStatus) === "PAID")
       .reduce((sum, o) => sum + o.total, 0);
 
-    const pendingPaymentTotal = validOrders
+    const pendingPaymentTotal = validTodayOrders
       .filter((o) => normalizePaymentStatus(o.paymentStatus) === "PENDING")
       .reduce((sum, o) => sum + o.total, 0);
 
-    // Popular menu items calculation
+    // Popular menu items calculation (today)
     const itemMap = new Map<string, { name: string; quantity: number; revenue: number; dietType: "veg" | "non-veg" | "egg"; category: string }>();
 
-    validOrders.forEach((ord) => {
+    validTodayOrders.forEach((ord) => {
       ord.items.forEach((item) => {
         const existing = itemMap.get(item.menuItemId) || {
           name: item.name,
@@ -99,7 +114,7 @@ export function OverviewView({ onNavigateTab }: OverviewViewProps) {
       popularItems,
       occupiedTables,
     };
-  }, [orders, tables, menuItems]);
+  }, [orders, tables, menuItems, todayIstKey]);
 
   const recentOrders = useMemo(() => {
     return [...orders].slice(0, 6);

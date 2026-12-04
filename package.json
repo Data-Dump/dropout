@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test": "node --import ./tests/alias-loader.mjs --test tests/browser-compatibility.test.ts tests/razorpay-webhook.test.ts"
+    "test": "node --import ./tests/alias-loader.mjs --test tests/*.test.ts"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.3.1",

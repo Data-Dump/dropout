@@ -362,7 +362,7 @@ export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
                   )}
                 </div>
                 <p className="text-[11px] text-muted-foreground leading-relaxed">
-                  Get Token number. Pay via Cash, Card, or UPI at the billing desk.
+                  Get Token number. Pay via Cash or UPI at the billing desk.
                 </p>
               </button>
             </div>
@@ -429,7 +429,7 @@ export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
             )}
             <p className="text-[11px] text-muted-foreground">
               {paymentMethod === "counter"
-                ? "You will get a Dining Token. Show it at the counter or pay cash/card so cooking can begin."
+                ? "You will get a Dining Token. Show it at the counter and pay via Cash or UPI so cooking can begin."
                 : "Secure online payment powered by Razorpay. Orders are verified and routed to the kitchen instantly."}
             </p>
           </div>

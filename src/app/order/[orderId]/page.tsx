@@ -335,7 +335,7 @@ export default function OrderTrackingPage() {
                   1
                 </span>
                 <p className="text-foreground font-semibold leading-relaxed">
-                  Please show this <strong>Token #{order.orderNumber}</strong> at the counter (or pay <strong>{formatCurrency(order.total)}</strong> via cash/card).
+                  Please show this <strong>Token #{order.orderNumber}</strong> at the counter and pay <strong>{formatCurrency(order.total)}</strong> via Cash or UPI.
                 </p>
               </div>
 

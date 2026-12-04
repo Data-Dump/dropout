@@ -85,7 +85,7 @@ export default function TermsAndConditionsPage() {
             <strong className="text-foreground">Instant UPI / Online:</strong> Secure digital payments facilitated via Razorpay or UPI apps (GPay, Paytm, BHIM, Cred) directly from your mobile device.
           </li>
           <li>
-            <strong className="text-foreground">Pay at Counter:</strong> Customers may choose to pay via cash, physical card, or static counter QR code at the cash counter upon dining or order collection.
+            <strong className="text-foreground">Pay at Counter:</strong> Customers may choose to pay via Cash or static counter UPI QR code at the cash counter upon dining or order collection.
           </li>
           <li>
             Orders marked as &quot;Pay at Counter&quot; must be cleared prior to leaving the cafe premises.

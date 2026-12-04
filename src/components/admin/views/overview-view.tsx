@@ -286,7 +286,7 @@ export function OverviewView({ onNavigateTab }: OverviewViewProps) {
                   <span className="font-bold text-xs text-foreground block">
                     Pay at Counter
                   </span>
-                  <span className="text-[10px] text-muted-foreground">Cash / Card / POS Terminal</span>
+                  <span className="text-[10px] text-muted-foreground">Cash / UPI at Counter</span>
                 </div>
               </div>
               <span className="font-black text-sm text-foreground">

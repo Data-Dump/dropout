@@ -396,7 +396,7 @@ export function SalesReportsView() {
               <span>Payment Channel Reconciliation: Online (Razorpay) vs Pay at Counter</span>
             </h4>
             <p className="text-xs text-muted-foreground">
-              Direct verification of settled digital UPI transactions against counter cash and card registers.
+              Direct verification of settled online Razorpay transactions against counter Cash and UPI registers.
             </p>
           </div>
           <span className="text-xs font-mono font-bold text-foreground">
@@ -457,7 +457,7 @@ export function SalesReportsView() {
             <div className="flex items-center justify-between">
               <span className="font-bold text-sm text-foreground flex items-center gap-1.5">
                 <CreditCard className="h-4 w-4 text-stone-600 dark:text-stone-400" />
-                <span>Pay at Counter (Cash / POS)</span>
+                <span>Pay at Counter (Cash / UPI)</span>
               </span>
               <Badge variant="stone" className="text-[10px] font-mono">
                 {paymentBreakdown.counter.count} orders

@@ -1,8 +1,8 @@
 /**
- * Audio Alert Utility for DROPOUT Cafe Kitchen & POS
+ * Audio Alert Utility for DROPOUT Cafe Kitchen & SuperAdmin POS
  *
- * Plays /order_ring.mp3 when new orders arrive in /kitchen or /admin,
- * with a Web Audio API fallback if the MP3 cannot be played.
+ * - /kitchen: plays /order-ring-5sec.mp3 for incoming orders (with Web Audio fallback).
+ * - /admin: plays 4 crisp counter chimes via Web Audio API.
  */
 
 let audioCtx: AudioContext | null = null;
@@ -10,10 +10,12 @@ let ringAudio: HTMLAudioElement | null = null;
 let activeOscillators: OscillatorNode[] = [];
 let chimeTimeoutId: ReturnType<typeof setTimeout> | null = null;
 
-function isStaffAudioRoute(): boolean {
-  if (typeof window === "undefined") return false;
+function getStaffAudioTarget(): "kitchen" | "admin" | null {
+  if (typeof window === "undefined") return null;
   const path = window.location.pathname || "";
-  return path.startsWith("/kitchen") || path.startsWith("/admin");
+  if (path.startsWith("/kitchen")) return "kitchen";
+  if (path.startsWith("/admin")) return "admin";
+  return null;
 }
 
 function getAudioContext(): AudioContext | null {
@@ -39,7 +41,7 @@ function getRingAudio(): HTMLAudioElement | null {
   if (typeof window === "undefined") return null;
 
   if (!ringAudio) {
-    ringAudio = new Audio("/order_ring.mp3");
+    ringAudio = new Audio("/order-ring-5sec.mp3");
     ringAudio.preload = "auto";
     ringAudio.volume = 1.0;
   }
@@ -48,7 +50,7 @@ function getRingAudio(): HTMLAudioElement | null {
 }
 
 /**
- * Stops any actively playing order ring or fallback chime immediately.
+ * Stops any actively playing order ring or chime immediately.
  */
 export function stopNewOrderChime(): void {
   try {
@@ -74,7 +76,10 @@ export function stopNewOrderChime(): void {
   }
 }
 
-function playFallbackSynthesizedChime(): void {
+/**
+ * Plays 4 clear, gentle chimes for the SuperAdmin panel.
+ */
+function playAdminOrderChimes(): void {
   try {
     const ctx = getAudioContext();
     if (!ctx) return;
@@ -85,13 +90,67 @@ function playFallbackSynthesizedChime(): void {
 
     const now = ctx.currentTime;
     const newActiveOscs: OscillatorNode[] = [];
-    const cycles = [0, 2.0, 4.0];
+    // 4 spaced counter chimes (~2.8s total)
+    const chimeOffsets = [0, 0.65, 1.3, 1.95];
+
+    chimeOffsets.forEach((offset, idx) => {
+      const notes =
+        idx === chimeOffsets.length - 1
+          ? [
+              { freq: 783.99, delay: 0, dur: 0.45, gain: 0.35 },
+              { freq: 1046.5, delay: 0.1, dur: 0.65, gain: 0.45 },
+            ]
+          : [{ freq: 880.0, delay: 0, dur: 0.42, gain: 0.38 }];
+
+      notes.forEach(({ freq, delay, dur, gain }) => {
+        const startTime = now + offset + delay;
+        const osc = ctx.createOscillator();
+        const gainNode = ctx.createGain();
+
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, startTime);
+
+        gainNode.gain.setValueAtTime(0, startTime);
+        gainNode.gain.linearRampToValueAtTime(gain, startTime + 0.02);
+        gainNode.gain.exponentialRampToValueAtTime(0.0001, startTime + dur);
+
+        osc.connect(gainNode);
+        gainNode.connect(ctx.destination);
+
+        osc.start(startTime);
+        osc.stop(startTime + dur + 0.05);
+        newActiveOscs.push(osc);
+      });
+    });
+
+    activeOscillators = newActiveOscs;
+    chimeTimeoutId = setTimeout(() => {
+      activeOscillators = [];
+      chimeTimeoutId = null;
+    }, 3000);
+  } catch (err) {
+    console.warn("Unable to play admin order chimes:", err);
+  }
+}
+
+function playKitchenFallbackChime(): void {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+
+    if (ctx.state === "suspended") {
+      ctx.resume().catch(() => {});
+    }
+
+    const now = ctx.currentTime;
+    const newActiveOscs: OscillatorNode[] = [];
+    const cycles = [0, 1.6, 3.2];
 
     cycles.forEach((cycleStart) => {
       const notes = [
-        { freq: 698.25, time: cycleStart + 0.0, dur: 0.65, gain: 0.85 },
-        { freq: 880.0, time: cycleStart + 0.18, dur: 0.75, gain: 0.9 },
-        { freq: 1046.5, time: cycleStart + 0.36, dur: 1.15, gain: 0.95 },
+        { freq: 698.25, time: cycleStart + 0.0, dur: 0.55, gain: 0.8 },
+        { freq: 880.0, time: cycleStart + 0.16, dur: 0.65, gain: 0.85 },
+        { freq: 1046.5, time: cycleStart + 0.32, dur: 0.9, gain: 0.9 },
       ];
 
       notes.forEach(({ freq, time, dur, gain }) => {
@@ -119,23 +178,32 @@ function playFallbackSynthesizedChime(): void {
     chimeTimeoutId = setTimeout(() => {
       activeOscillators = [];
       chimeTimeoutId = null;
-    }, 6500);
+    }, 5000);
   } catch (err) {
-    console.warn("Unable to play fallback audio chime:", err);
+    console.warn("Unable to play kitchen fallback chime:", err);
   }
 }
 
 /**
- * Plays /order_ring.mp3 for incoming kitchen/admin orders.
+ * Plays order notification sound:
+ * - Kitchen: /order-ring-5sec.mp3
+ * - SuperAdmin: 4-chime alert
  */
-export function playNewOrderChime(): void {
+export function playNewOrderChime(mode?: "kitchen" | "admin"): void {
   try {
-    if (!isStaffAudioRoute()) return;
+    const target = mode || getStaffAudioTarget();
+    if (!target) return;
+
     stopNewOrderChime();
+
+    if (target === "admin") {
+      playAdminOrderChimes();
+      return;
+    }
 
     const audio = getRingAudio();
     if (!audio) {
-      playFallbackSynthesizedChime();
+      playKitchenFallbackChime();
       return;
     }
 
@@ -146,13 +214,17 @@ export function playNewOrderChime(): void {
     const playPromise = audio.play();
     if (playPromise && typeof playPromise.catch === "function") {
       playPromise.catch((err) => {
-        console.warn("MP3 playback blocked or failed, using fallback chime:", err);
-        playFallbackSynthesizedChime();
+        console.warn("order-ring-5sec.mp3 playback blocked or failed, using fallback chime:", err);
+        playKitchenFallbackChime();
       });
     }
   } catch (err) {
-    console.warn("Unable to play order_ring.mp3:", err);
-    playFallbackSynthesizedChime();
+    console.warn("Unable to play order notification audio:", err);
+    if ((mode || getStaffAudioTarget()) === "admin") {
+      playAdminOrderChimes();
+    } else {
+      playKitchenFallbackChime();
+    }
   }
 }
 
@@ -161,26 +233,30 @@ export function playNewOrderChime(): void {
  */
 export function unlockAudioContext(): void {
   try {
-    if (!isStaffAudioRoute()) return;
+    const target = getStaffAudioTarget();
+    if (!target) return;
+
     const ctx = getAudioContext();
     if (ctx && ctx.state === "suspended") {
       ctx.resume().catch(() => {});
     }
 
-    const audio = getRingAudio();
-    if (audio && audio.paused) {
-      audio.muted = true;
-      const p = audio.play();
-      if (p && typeof p.then === "function") {
-        p.then(() => {
-          audio.pause();
-          audio.currentTime = 0;
+    if (target === "kitchen") {
+      const audio = getRingAudio();
+      if (audio && audio.paused) {
+        audio.muted = true;
+        const p = audio.play();
+        if (p && typeof p.then === "function") {
+          p.then(() => {
+            audio.pause();
+            audio.currentTime = 0;
+            audio.muted = false;
+          }).catch(() => {
+            audio.muted = false;
+          });
+        } else {
           audio.muted = false;
-        }).catch(() => {
-          audio.muted = false;
-        });
-      } else {
-        audio.muted = false;
+        }
       }
     }
   } catch {
@@ -193,7 +269,7 @@ export function unlockAudioContext(): void {
  */
 export function playDelayedOrderAlert(): void {
   try {
-    if (!isStaffAudioRoute()) return;
+    if (!getStaffAudioTarget()) return;
     const ctx = getAudioContext();
     if (!ctx) return;
 

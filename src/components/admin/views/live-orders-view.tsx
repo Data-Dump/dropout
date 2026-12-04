@@ -83,11 +83,11 @@ export function LiveOrdersView() {
   const handleTestSound = () => {
     unlockAudioContext();
     setIsRinging(true);
-    playNewOrderChime();
-    toast.success("🔔 10-second loud kitchen chime playing. Tap 'Silence' to stop early.");
+    playNewOrderChime("admin");
+    toast.success("🔔 4-chime SuperAdmin alert playing. Tap 'Silence' to stop early.");
     setTimeout(() => {
       setIsRinging(false);
-    }, 10500);
+    }, 3000);
   };
 
   const handleSilence = () => {

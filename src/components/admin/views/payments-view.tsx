@@ -3,7 +3,7 @@
 import React, { useState, useMemo, useEffect, useCallback } from "react";
 import { useRestaurant } from "@/lib/store/restaurant-store";
 import { PaymentMethod, PaymentStatus } from "@/types";
-import { formatCurrency, normalizeOrderStatus, normalizePaymentStatus } from "@/lib/utils";
+import { formatCurrency, getIstDateKey, normalizeOrderStatus, normalizePaymentStatus } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import {
   CreditCard,
@@ -19,6 +19,8 @@ import {
   Phone,
   Utensils,
   Trash2,
+  Calendar,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -76,6 +78,8 @@ export function PaymentsView() {
   const [hasLoadedFromDb, setHasLoadedFromDb] = useState(false);
   const [methodFilter, setMethodFilter] = useState<"all" | PaymentMethod>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [dateFilter, setDateFilter] = useState<"all" | "today" | "yesterday" | "week" | "custom">("all");
+  const [selectedDate, setSelectedDate] = useState<string>(() => getIstDateKey());
   const [searchQuery, setSearchQuery] = useState("");
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [checkingTxnId, setCheckingTxnId] = useState<string | null>(null);
@@ -88,10 +92,34 @@ export function PaymentsView() {
     }));
   };
 
+  const activeDateRange = useMemo(() => {
+    const todayKey = getIstDateKey();
+    const yesterdayKey = getIstDateKey(Date.now() - 24 * 60 * 60 * 1000);
+    const weekStartKey = getIstDateKey(Date.now() - 6 * 24 * 60 * 60 * 1000);
+
+    if (dateFilter === "today") {
+      return { startDate: todayKey, endDate: todayKey, label: "Today" };
+    }
+    if (dateFilter === "yesterday") {
+      return { startDate: yesterdayKey, endDate: yesterdayKey, label: "Yesterday" };
+    }
+    if (dateFilter === "week") {
+      return { startDate: weekStartKey, endDate: todayKey, label: "Last 7 Days" };
+    }
+    if (dateFilter === "custom" && selectedDate) {
+      return { startDate: selectedDate, endDate: selectedDate, label: selectedDate };
+    }
+    return { startDate: "", endDate: "", label: "All Dates" };
+  }, [dateFilter, selectedDate]);
+
   const fetchPayments = useCallback(async () => {
     try {
       setIsRefreshing(true);
-      const res = await fetch("/api/payments", { cache: "no-store" });
+      const params = new URLSearchParams();
+      if (activeDateRange.startDate) params.set("startDate", activeDateRange.startDate);
+      if (activeDateRange.endDate) params.set("endDate", activeDateRange.endDate);
+      const qs = params.toString();
+      const res = await fetch(qs ? `/api/payments?${qs}` : "/api/payments", { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data?.payments)) {
@@ -109,7 +137,7 @@ export function PaymentsView() {
     } finally {
       setIsRefreshing(false);
     }
-  }, []);
+  }, [activeDateRange.startDate, activeDateRange.endDate]);
 
   useEffect(() => {
     fetchPayments();
@@ -209,14 +237,28 @@ export function PaymentsView() {
     });
   }, [hasLoadedFromDb, dbPayments, orders]);
 
-  // Group Pay at Counter orders placed from the same table with the same contact phone
+  const dateFilteredTransactions = useMemo(() => {
+    if (!activeDateRange.startDate && !activeDateRange.endDate) {
+      return allTransactions;
+    }
+    return allTransactions.filter((t) => {
+      const istDate = getIstDateKey(t.createdAt);
+      if (!istDate) return false;
+      if (activeDateRange.startDate && istDate < activeDateRange.startDate) return false;
+      if (activeDateRange.endDate && istDate > activeDateRange.endDate) return false;
+      return true;
+    });
+  }, [allTransactions, activeDateRange]);
+
+  // Group Pay at Counter orders placed on the same IST date from the same table with the same contact phone
   const groupedPayments: GroupedPayment[] = useMemo(() => {
     const groupsMap = new Map<string, LedgerPayment[]>();
 
-    for (const payment of allTransactions) {
+    for (const payment of dateFilteredTransactions) {
       const paySt = normalizePaymentStatus(payment.status);
       const cleanPhone = (payment.customerPhone || "").replace(/\D/g, "").slice(-10);
       const cleanTable = payment.tableNumber.trim().toLowerCase();
+      const paymentDateKey = getIstDateKey(payment.createdAt) || payment.createdAt.slice(0, 10);
 
       // Only group Pay at Counter non-cancelled orders with matching table & valid contact number
       if (
@@ -225,12 +267,12 @@ export function PaymentsView() {
         cleanPhone &&
         cleanPhone.length === 10
       ) {
-        // Active pending orders group together for combined bill settlement
-        // Settled orders group together by table, phone, and date
+        // Active pending orders group together for combined bill settlement per date
+        // Settled orders group together by table, phone, and IST date
         const groupKey =
           paySt === "PENDING"
-            ? `counter_${cleanTable}_${cleanPhone}_pending`
-            : `counter_${cleanTable}_${cleanPhone}_settled_${payment.createdAt.slice(0, 10)}`;
+            ? `counter_${paymentDateKey}_${cleanTable}_${cleanPhone}_pending`
+            : `counter_${paymentDateKey}_${cleanTable}_${cleanPhone}_settled`;
 
         if (!groupsMap.has(groupKey)) {
           groupsMap.set(groupKey, []);
@@ -305,7 +347,7 @@ export function PaymentsView() {
     result.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
     return result;
-  }, [allTransactions]);
+  }, [dateFilteredTransactions]);
 
   const filteredGroups = useMemo(() => {
     return groupedPayments.filter((g) => {
@@ -334,20 +376,76 @@ export function PaymentsView() {
     });
   }, [groupedPayments, methodFilter, statusFilter, searchQuery]);
 
+  const dateSections = useMemo(() => {
+    const todayKey = getIstDateKey();
+    const yesterdayKey = getIstDateKey(Date.now() - 24 * 60 * 60 * 1000);
+    const sectionMap = new Map<string, GroupedPayment[]>();
+
+    for (const group of filteredGroups) {
+      const dk = getIstDateKey(group.createdAt) || "unknown";
+      if (!sectionMap.has(dk)) sectionMap.set(dk, []);
+      sectionMap.get(dk)!.push(group);
+    }
+
+    const formatDateLabel = (dk: string) => {
+      if (dk === "unknown") return "Other Dates";
+      const formatted = new Date(`${dk}T12:00:00+05:30`).toLocaleDateString("en-IN", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      });
+      if (dk === todayKey) return `Today — ${formatted}`;
+      if (dk === yesterdayKey) return `Yesterday — ${formatted}`;
+      return formatted;
+    };
+
+    return Array.from(sectionMap.entries())
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .map(([dateKey, groups]) => {
+        let totalSettled = 0;
+        let upiSettled = 0;
+        let counterSettled = 0;
+        let pendingAmount = 0;
+
+        for (const g of groups) {
+          for (const ord of g.orders) {
+            const st = normalizePaymentStatus(ord.status);
+            if (st === "PAID") {
+              totalSettled += ord.amount;
+              if (ord.paymentMethod === "upi_online") upiSettled += ord.amount;
+              else counterSettled += ord.amount;
+            } else if (st === "PENDING") {
+              pendingAmount += ord.amount;
+            }
+          }
+        }
+
+        return {
+          dateKey,
+          label: formatDateLabel(dateKey),
+          groups,
+          totalSettled,
+          upiSettled,
+          counterSettled,
+          pendingAmount,
+        };
+      });
+  }, [filteredGroups]);
+
   const metrics = useMemo(() => {
-    const totalCollected = allTransactions
+    const totalCollected = dateFilteredTransactions
       .filter((p) => normalizePaymentStatus(p.status) === "PAID")
       .reduce((sum, p) => sum + p.amount, 0);
 
-    const upiCollected = allTransactions
+    const upiCollected = dateFilteredTransactions
       .filter((p) => p.paymentMethod === "upi_online" && normalizePaymentStatus(p.status) === "PAID")
       .reduce((sum, p) => sum + p.amount, 0);
 
-    const counterCollected = allTransactions
+    const counterCollected = dateFilteredTransactions
       .filter((p) => p.paymentMethod === "counter" && normalizePaymentStatus(p.status) === "PAID")
       .reduce((sum, p) => sum + p.amount, 0);
 
-    const pendingAmount = allTransactions
+    const pendingAmount = dateFilteredTransactions
       .filter((p) => normalizePaymentStatus(p.status) === "PENDING")
       .reduce((sum, p) => sum + p.amount, 0);
 
@@ -357,7 +455,7 @@ export function PaymentsView() {
       counterCollected,
       pendingAmount,
     };
-  }, [allTransactions]);
+  }, [dateFilteredTransactions]);
 
   const handleUpdatePayment = async (orderId: string, status: PaymentStatus) => {
     try {
@@ -474,7 +572,9 @@ export function PaymentsView() {
           <div className="text-2xl sm:text-3xl font-black text-foreground tracking-tight">
             {formatCurrency(metrics.totalCollected)}
           </div>
-          <span className="text-[11px] text-muted-foreground">Successfully received</span>
+          <span className="text-[11px] text-muted-foreground">
+            Received ({activeDateRange.label})
+          </span>
         </div>
 
         {/* UPI Payments */}
@@ -523,6 +623,66 @@ export function PaymentsView() {
             {formatCurrency(metrics.pendingAmount)}
           </div>
           <span className="text-[11px] text-muted-foreground">Unsettled active orders</span>
+        </div>
+      </div>
+
+      {/* Date-Wise Filter Bar */}
+      <div className="rounded-2xl border border-border/80 bg-card p-3 sm:p-3.5 shadow-xs flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground mr-1">
+            <Calendar className="h-3.5 w-3.5 text-primary" />
+            <span>Date:</span>
+          </span>
+          {(
+            [
+              { id: "all", label: "All Dates" },
+              { id: "today", label: "Today" },
+              { id: "yesterday", label: "Yesterday" },
+              { id: "week", label: "Last 7 Days" },
+            ] as const
+          ).map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => setDateFilter(preset.id)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                dateFilter === preset.id
+                  ? "bg-[#211D1A] text-[#FAF8F5] shadow-xs"
+                  : "bg-secondary/60 text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <input
+            type="date"
+            aria-label="Filter payments by specific date"
+            value={dateFilter === "custom" ? selectedDate : ""}
+            max={getIstDateKey()}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val) {
+                setSelectedDate(val);
+                setDateFilter("custom");
+              } else {
+                setDateFilter("all");
+              }
+            }}
+            className="rounded-xl border border-input bg-background px-2.5 py-1.5 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-primary"
+          />
+          {dateFilter === "custom" && (
+            <button
+              type="button"
+              onClick={() => setDateFilter("all")}
+              className="p-1.5 rounded-xl border border-border text-muted-foreground hover:text-foreground"
+              title="Clear date filter"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -649,59 +809,98 @@ export function PaymentsView() {
               </tr>
             </thead>
             <tbody className="divide-y divide-border/40">
-              {filteredGroups.length === 0 ? (
+              {dateSections.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-12 text-center text-muted-foreground">
                     <Receipt className="h-8 w-8 mx-auto mb-2 opacity-40" />
                     <p className="font-semibold text-sm">No payment records found</p>
-                    <p className="text-xs">Adjust your search or filter criteria above.</p>
+                    <p className="text-xs">Adjust your date, status, or search filter above.</p>
                   </td>
                 </tr>
               ) : (
-                filteredGroups.map((group) => {
-                  const paySt = normalizePaymentStatus(group.status);
-                  const isExpanded = Boolean(expandedGroups[group.groupId]);
-
-                  return (
-                    <React.Fragment key={group.groupId}>
-                      <tr
-                        className={`hover:bg-muted/30 transition-colors ${
-                          group.isGroup ? "bg-amber-500/5" : ""
-                        }`}
-                      >
-                        {/* Order Reference */}
-                        <td className="py-3.5 px-4 align-top">
-                          <div className="space-y-1">
-                            {group.isGroup ? (
-                              <div className="flex flex-col gap-1">
-                                <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-800 text-[10px] font-bold">
-                                  <Layers className="h-3 w-3" />
-                                  <span>Combined Tab ({group.orderCount} Orders)</span>
-                                </div>
-                                <div className="flex flex-wrap gap-1">
-                                  {group.orderNumbers.map((num) => (
-                                    <span
-                                      key={num}
-                                      className="font-mono text-[11px] font-bold text-foreground bg-secondary px-1.5 py-0.5 rounded"
-                                    >
-                                      {num}
-                                    </span>
-                                  ))}
-                                </div>
-                              </div>
-                            ) : (
-                              <span className="font-mono font-bold text-foreground text-xs block">
-                                {group.orderNumbers[0]}
-                              </span>
-                            )}
-                            <span className="text-[10px] text-muted-foreground block">
-                              {new Date(group.createdAt).toLocaleTimeString([], {
-                                hour: "2-digit",
-                                minute: "2-digit",
-                              })}
+                dateSections.map((section) => (
+                  <React.Fragment key={section.dateKey}>
+                    <tr className="bg-secondary/45 border-y border-border/70">
+                      <td colSpan={7} className="py-2.5 px-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <Calendar className="h-3.5 w-3.5 text-primary shrink-0" />
+                            <span className="font-black text-xs text-foreground">
+                              {section.label}
+                            </span>
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-card border border-border/70 text-muted-foreground">
+                              {section.groups.reduce((n, g) => n + g.orderCount, 0)} orders
                             </span>
                           </div>
-                        </td>
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                            <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-700">
+                              Settled: {formatCurrency(section.totalSettled)}
+                            </span>
+                            {section.upiSettled > 0 && (
+                              <span className="text-muted-foreground">
+                                UPI: {formatCurrency(section.upiSettled)}
+                              </span>
+                            )}
+                            {section.counterSettled > 0 && (
+                              <span className="text-muted-foreground">
+                                Counter: {formatCurrency(section.counterSettled)}
+                              </span>
+                            )}
+                            {section.pendingAmount > 0 && (
+                              <span className="px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-700">
+                                Pending: {formatCurrency(section.pendingAmount)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                    {section.groups.map((group) => {
+                      const paySt = normalizePaymentStatus(group.status);
+                      const isExpanded = Boolean(expandedGroups[group.groupId]);
+
+                      return (
+                        <React.Fragment key={group.groupId}>
+                          <tr
+                            className={`hover:bg-muted/30 transition-colors ${
+                              group.isGroup ? "bg-amber-500/5" : ""
+                            }`}
+                          >
+                            {/* Order Reference */}
+                            <td className="py-3.5 px-4 align-top">
+                              <div className="space-y-1">
+                                {group.isGroup ? (
+                                  <div className="flex flex-col gap-1">
+                                    <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-800 text-[10px] font-bold">
+                                      <Layers className="h-3 w-3" />
+                                      <span>Combined Tab ({group.orderCount} Orders)</span>
+                                    </div>
+                                    <div className="flex flex-wrap gap-1">
+                                      {group.orderNumbers.map((num) => (
+                                        <span
+                                          key={num}
+                                          className="font-mono text-[11px] font-bold text-foreground bg-secondary px-1.5 py-0.5 rounded"
+                                        >
+                                          {num}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <span className="font-mono font-bold text-foreground text-xs block">
+                                    {group.orderNumbers[0]}
+                                  </span>
+                                )}
+                                <span className="text-[10px] text-muted-foreground block">
+                                  {new Date(group.createdAt).toLocaleString("en-IN", {
+                                    day: "2-digit",
+                                    month: "short",
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  })}
+                                </span>
+                              </div>
+                            </td>
 
                         {/* Dining Table & Guest */}
                         <td className="py-3.5 px-4 align-top">
@@ -1034,7 +1233,9 @@ export function PaymentsView() {
                       )}
                     </React.Fragment>
                   );
-                })
+                })}
+                  </React.Fragment>
+                ))
               )}
             </tbody>
           </table>

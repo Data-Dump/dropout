@@ -61,7 +61,12 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    const { data: paymentsData, error } = await supabaseAdmin
+    const { searchParams } = new URL(req.url);
+    const startDateParam = searchParams.get("startDate")?.trim() || "";
+    const endDateParam = searchParams.get("endDate")?.trim() || "";
+    const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
+
+    let query = supabaseAdmin
       .from("payments")
       .select(`
         id,
@@ -91,8 +96,18 @@ export async function GET(req: NextRequest) {
           )
         )
       `)
-      .order("created_at", { ascending: false })
-      .limit(150);
+      .order("created_at", { ascending: false });
+
+    if (dateRegex.test(startDateParam)) {
+      query = query.gte("created_at", `${startDateParam}T00:00:00.000+05:30`);
+    }
+    if (dateRegex.test(endDateParam)) {
+      query = query.lte("created_at", `${endDateParam}T23:59:59.999+05:30`);
+    }
+
+    const { data: paymentsData, error } = await query.limit(
+      dateRegex.test(startDateParam) || dateRegex.test(endDateParam) ? 500 : 300
+    );
 
     if (error) {
       console.error("Error querying payments history:", error);

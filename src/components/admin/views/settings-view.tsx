@@ -12,11 +12,14 @@ import {
   QrCode,
   Bell,
   Trash2,
+  KeyRound,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import { toast } from "sonner";
 
 export function SettingsView() {
-  const { resetToDefaults, clearAllOrders, tables, isOrderingEnabled, toggleOrderingEnabled } = useRestaurant();
+  const { resetToDefaults, clearAllOrders, tables, isOrderingEnabled, toggleOrderingEnabled, adminRole } = useRestaurant();
   const [togglingOrdering, setTogglingOrdering] = useState(false);
 
   const handleToggleOrdering = async () => {
@@ -25,6 +28,57 @@ export function SettingsView() {
     setTogglingOrdering(false);
   };
   const [soundEnabled, setSoundEnabled] = useState(true);
+
+  // SuperAdmin Password Update state
+  const [targetAccount, setTargetAccount] = useState<"superadmin" | "kitchen">("superadmin");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPasswords, setShowPasswords] = useState(false);
+  const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
+
+  const handleUpdatePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentPassword.trim()) {
+      toast.error("Please enter your current SuperAdmin password.");
+      return;
+    }
+    if (newPassword.trim().length < 8) {
+      toast.error("New password must be at least 8 characters.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      toast.error("New password and confirm password do not match.");
+      return;
+    }
+
+    setIsUpdatingPassword(true);
+    try {
+      const res = await fetch("/api/admin/password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          targetAccount,
+          currentPassword,
+          newPassword,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data?.error || "Failed to update password.");
+        return;
+      }
+
+      toast.success(data?.message || "Password updated successfully.");
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+    } catch {
+      toast.error("Network error while updating password.");
+    } finally {
+      setIsUpdatingPassword(false);
+    }
+  };
 
   const handleReset = async () => {
     if (confirm("Clear local device cache and restore default settings?")) {
@@ -246,6 +300,124 @@ export function SettingsView() {
           {soundEnabled ? "Active" : "Muted"}
         </button>
       </div>
+
+      {/* SuperAdmin Password Management */}
+      {adminRole === "superadmin" && (
+        <div className="rounded-2xl border border-border/80 bg-card p-5 sm:p-6 shadow-xs space-y-4">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-border/60">
+            <div className="flex items-center gap-2.5">
+              <KeyRound className="h-5 w-5 text-primary" />
+              <div>
+                <h4 className="text-sm font-black text-foreground">
+                  Staff &amp; SuperAdmin Password Control
+                </h4>
+                <p className="text-xs text-muted-foreground">
+                  Securely update SuperAdmin or Kitchen passwords directly in Supabase Auth.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowPasswords((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-border text-xs font-semibold text-muted-foreground hover:text-foreground"
+            >
+              {showPasswords ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              <span>{showPasswords ? "Hide" : "Show"}</span>
+            </button>
+          </div>
+
+          <form onSubmit={handleUpdatePassword} className="space-y-3.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setTargetAccount("superadmin")}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-all ${
+                  targetAccount === "superadmin"
+                    ? "bg-[#211D1A] text-[#FAF8F5] border-[#211D1A]"
+                    : "bg-secondary/50 text-muted-foreground border-border hover:text-foreground"
+                }`}
+              >
+                SuperAdmin Password
+              </button>
+              <button
+                type="button"
+                onClick={() => setTargetAccount("kitchen")}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-all ${
+                  targetAccount === "kitchen"
+                    ? "bg-[#211D1A] text-[#FAF8F5] border-[#211D1A]"
+                    : "bg-secondary/50 text-muted-foreground border-border hover:text-foreground"
+                }`}
+              >
+                Kitchen Password
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">
+                  Current SuperAdmin Password
+                </label>
+                <input
+                  type={showPasswords ? "text" : "password"}
+                  required
+                  autoComplete="current-password"
+                  placeholder="Enter current password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  className="w-full rounded-xl border border-input bg-background px-3 py-2 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">
+                  New {targetAccount === "kitchen" ? "Kitchen" : "SuperAdmin"} Password
+                </label>
+                <input
+                  type={showPasswords ? "text" : "password"}
+                  required
+                  minLength={8}
+                  autoComplete="new-password"
+                  placeholder="Min 8 characters"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="w-full rounded-xl border border-input bg-background px-3 py-2 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">
+                  Confirm New Password
+                </label>
+                <input
+                  type={showPasswords ? "text" : "password"}
+                  required
+                  minLength={8}
+                  autoComplete="new-password"
+                  placeholder="Re-enter new password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="w-full rounded-xl border border-input bg-background px-3 py-2 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 pt-1">
+              <p className="text-[11px] text-muted-foreground">
+                Requires your current SuperAdmin password to authorize changes.
+              </p>
+              <Button
+                type="submit"
+                disabled={isUpdatingPassword}
+                className="h-10 px-4 rounded-xl text-xs font-bold shrink-0"
+              >
+                {isUpdatingPassword
+                  ? "Updating..."
+                  : `Update ${targetAccount === "kitchen" ? "Kitchen" : "SuperAdmin"} Password`}
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Danger Zone */}
       <div className="rounded-2xl border border-destructive/30 bg-destructive/5 p-5 sm:p-6 space-y-5">

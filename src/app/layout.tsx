@@ -3,6 +3,7 @@ import localFont from "next/font/local";
 import Script from "next/script";
 import "./globals.css";
 import { RestaurantProvider } from "@/lib/store/restaurant-store";
+import { BrowserCompatibilityGuard } from "@/components/common/browser-compatibility-guard";
 import { Toaster } from "sonner";
 
 const geistSans = localFont({
@@ -55,6 +56,7 @@ export default function RootLayout({
       <body className="min-h-screen bg-background font-sans antialiased text-foreground">
         <Script src="https://checkout.razorpay.com/v1/checkout.js" strategy="lazyOnload" />
         <RestaurantProvider>
+          <BrowserCompatibilityGuard />
           {children}
           <Toaster
             position="top-center"

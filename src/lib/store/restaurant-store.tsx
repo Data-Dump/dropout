@@ -82,7 +82,7 @@ interface RestaurantContextType {
   orders: Order[];
   placeOrder: (params: PlaceOrderParams) => Promise<Order>;
   updateOrderStatus: (orderId: string, status: OrderStatus) => void;
-  updatePaymentStatus: (orderId: string, status: PaymentStatus) => void;
+  updatePaymentStatus: (orderId: string, status: PaymentStatus, options?: { localOnly?: boolean }) => void;
   deleteOrder: (orderId: string) => Promise<void>;
   clearAllOrders: () => Promise<void>;
   getOrderById: (orderId: string) => Order | undefined;
@@ -1128,7 +1128,11 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     }
   };
 
-  const updatePaymentStatus = async (orderId: string, paymentStatus: PaymentStatus) => {
+  const updatePaymentStatus = async (
+    orderId: string,
+    paymentStatus: PaymentStatus,
+    options?: { localOnly?: boolean }
+  ) => {
     const canonicalPaymentStatus = normalizePaymentStatus(paymentStatus);
     const prevPending = pendingOrderMutationsRef.current.get(orderId);
     pendingOrderMutationsRef.current.set(orderId, {
@@ -1148,6 +1152,10 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
         .join("|");
       return next;
     });
+
+    if (options?.localOnly) {
+      return;
+    }
 
     try {
       const res = await fetch("/api/orders", {

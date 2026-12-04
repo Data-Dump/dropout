@@ -1,23 +1,28 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { getRazorpayClient } from "@/lib/payments/razorpay";
-import { paiseToRupees } from "@/lib/utils";
+import { normalizePaymentStatus, paiseToRupees } from "@/lib/utils";
 import { safeServerError } from "@/lib/security/sanitize";
+import {
+  createSupabasePaymentAdapter,
+  fetchRazorpayOrderMetadataDefault,
+  settleRazorpayPayment,
+} from "@/lib/payments/reconcile";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
 /**
  * Server-Side Payment Verification Endpoint for Razorpay
- * 
- * Verifies payment status directly with Razorpay API.
- * Never trusts unverified client claims.
+ *
+ * Verifies settled state in Supabase (from webhooks) or queries Razorpay API directly.
+ * Supports retry chains tracked in payments.raw_payload.razorpay_order_ids.
  */
 export async function GET(req: NextRequest) {
   try {
     const url = new URL(req.url);
-    const orderId = url.searchParams.get("orderId");
-    const mtx = url.searchParams.get("mtx"); // merchantTransactionId (e.g. order_xxx or MT_xxx)
+    const orderId = url.searchParams.get("orderId")?.trim() || "";
+    const mtx = url.searchParams.get("mtx")?.trim() || "";
 
     if (!orderId && !mtx) {
       return NextResponse.json(
@@ -27,135 +32,126 @@ export async function GET(req: NextRequest) {
     }
 
     const supabaseAdmin = getSupabaseAdminClient();
+    const adapter = createSupabasePaymentAdapter(supabaseAdmin);
 
-    let paymentRecord: {
-      id: string;
-      order_id: string;
-      amount_paise: number;
-      status: string;
-      merchant_transaction_id: string;
-      provider_reference_id?: string | null;
-    } | null = null;
-
-    let orderRecord: {
-      id: string;
-      order_number: string;
-      table_number: string;
-      total_paise: number;
-      payment_status: string;
-    } | null = null;
-
-    if (supabaseAdmin) {
+    const orderRecord = orderId && adapter ? await adapter.findOrderByIdOrNumber(orderId) : null;
+    let paymentRecord = null;
+    if (adapter) {
       if (mtx) {
-        const { data: p } = await supabaseAdmin
-          .from("payments")
-          .select("id, order_id, amount_paise, status, merchant_transaction_id, provider_reference_id")
-          .eq("merchant_transaction_id", mtx)
-          .maybeSingle();
-        paymentRecord = p;
+        paymentRecord = await adapter.findPaymentByRazorpayOrderId(mtx);
       }
-
-      if (!paymentRecord && orderId) {
-        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderId);
-        const { data: p } = await supabaseAdmin
-          .from("payments")
-          .select("id, order_id, amount_paise, status, merchant_transaction_id, provider_reference_id")
-          .eq(isUuid ? "order_id" : "merchant_transaction_id", orderId)
-          .order("created_at", { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        paymentRecord = p;
-      }
-
-      const lookupOrderId = paymentRecord?.order_id || orderId;
-      if (lookupOrderId) {
-        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(lookupOrderId);
-        const { data: ord } = isUuid
-          ? await supabaseAdmin
-              .from("orders")
-              .select("id, order_number, table_number, total_paise, payment_status")
-              .eq("id", lookupOrderId)
-              .maybeSingle()
-          : await supabaseAdmin
-              .from("orders")
-              .select("id, order_number, table_number, total_paise, payment_status")
-              .eq("order_number", lookupOrderId)
-              .maybeSingle();
-
-        orderRecord = ord;
+      if (!paymentRecord && orderRecord?.id) {
+        paymentRecord = await adapter.findPaymentByOrderId(orderRecord.id);
       }
     }
 
-    // If already marked PAID in database, return current status
-    if (paymentRecord?.status?.toUpperCase() === "PAID" || orderRecord?.payment_status?.toUpperCase() === "PAID") {
-      if (supabaseAdmin && paymentRecord?.id && paymentRecord?.status?.toUpperCase() !== "PAID") {
-        await supabaseAdmin.from("payments").update({
-          status: "PAID",
-          settled_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        }).eq("id", paymentRecord.id);
+    const resolvedOrder =
+      orderRecord || (paymentRecord && adapter ? await adapter.findOrderByIdOrNumber(paymentRecord.order_id) : null);
+
+    // 1. If already settled PAID in database (e.g. via webhook while customer phone was off), return immediately
+    if (
+      paymentRecord?.status?.toUpperCase() === "PAID" ||
+      resolvedOrder?.payment_status?.toUpperCase() === "PAID"
+    ) {
+      if (adapter && resolvedOrder && paymentRecord?.status?.toUpperCase() !== "PAID") {
+        await settleRazorpayPayment({
+          adapter,
+          source: "server_verify",
+          event: "db_sync",
+          razorpayOrderId: paymentRecord?.merchant_transaction_id || mtx || null,
+          razorpayPaymentId: paymentRecord?.provider_reference_id || null,
+          orderIdHints: [resolvedOrder.id],
+          amountPaise: resolvedOrder.total_paise,
+          currency: "INR",
+        });
       }
+
+      const amountPaise = paymentRecord?.amount_paise || resolvedOrder?.total_paise || 0;
       return NextResponse.json({
         verified: true,
         status: "PAID",
-        orderId: orderRecord?.id || orderId,
-        orderNumber: orderRecord?.order_number,
+        orderId: resolvedOrder?.id || orderId,
+        orderNumber: resolvedOrder?.order_number,
         merchantTransactionId: paymentRecord?.merchant_transaction_id,
         providerReferenceId: paymentRecord?.provider_reference_id,
-        amountPaise: paymentRecord?.amount_paise || orderRecord?.total_paise,
-        amountRupees: paiseToRupees(paymentRecord?.amount_paise || orderRecord?.total_paise || 0),
+        amountPaise,
+        amountRupees: paiseToRupees(amountPaise),
         message: "Payment verified as settled.",
       });
     }
 
-    // Query Razorpay
+    // 2. Otherwise query Razorpay API directly across current & retry Razorpay Order IDs
     let razorpay;
     try {
       razorpay = getRazorpayClient();
     } catch {
-      // Razorpay client initialization error or not configured
+      razorpay = null;
     }
 
     if (razorpay) {
-      const razorpayOrderId = paymentRecord?.merchant_transaction_id || (mtx?.startsWith("order_") ? mtx : null);
+      const candidateOrderIds = new Set<string>();
+      if (mtx.startsWith("order_")) candidateOrderIds.add(mtx);
+      if (paymentRecord?.merchant_transaction_id?.startsWith("order_")) {
+        candidateOrderIds.add(paymentRecord.merchant_transaction_id);
+      }
+      const rawAttemptIds = (paymentRecord?.raw_payload as Record<string, unknown> | null)?.razorpay_order_ids;
+      if (Array.isArray(rawAttemptIds)) {
+        for (const id of rawAttemptIds) {
+          if (typeof id === "string" && id.startsWith("order_")) {
+            candidateOrderIds.add(id);
+          }
+        }
+      }
 
-      if (razorpayOrderId && razorpayOrderId.startsWith("order_")) {
+      for (const rzpOrderId of Array.from(candidateOrderIds).slice(-5).reverse()) {
         try {
-          const paymentsRes = await razorpay.orders.fetchPayments(razorpayOrderId);
-          const successfulPayment = (paymentsRes?.items || []).find(
-            (p: { status: string }) => p.status === "captured" || p.status === "authorized"
+          const [paymentsRes, rzpOrder] = await Promise.all([
+            razorpay.orders.fetchPayments(rzpOrderId),
+            razorpay.orders.fetch(rzpOrderId).catch(() => null),
+          ]);
+
+          const capturedPayment = (paymentsRes?.items || []).find(
+            (p: { status: string }) => p.status === "captured"
           );
 
-          if (successfulPayment) {
-            if (supabaseAdmin) {
-              if (orderRecord?.id) {
-                await supabaseAdmin.from("orders").update({
-                  payment_status: "PAID",
-                  payment_method: "upi_online",
-                  updated_at: new Date().toISOString(),
-                }).eq("id", orderRecord.id);
-              }
-              const pId = paymentRecord?.id;
-              if (pId) {
-                await supabaseAdmin.from("payments").update({
-                  status: "PAID",
-                  provider: "razorpay",
-                  provider_reference_id: successfulPayment.id,
-                  settled_at: new Date().toISOString(),
-                  updated_at: new Date().toISOString(),
-                }).eq("id", pId);
-              }
+          const isOrderPaid =
+            (rzpOrder as { status?: string; amount_paid?: number; amount?: number } | null)?.status ===
+              "paid" &&
+            Number((rzpOrder as { amount_paid?: number } | null)?.amount_paid || 0) >=
+              Number((rzpOrder as { amount?: number } | null)?.amount || 0);
+
+          if (capturedPayment || isOrderPaid) {
+            const paidAmountPaise = capturedPayment
+              ? Number(capturedPayment.amount)
+              : Number((rzpOrder as { amount_paid?: number })?.amount_paid || resolvedOrder?.total_paise || 0);
+
+            if (adapter) {
+              await settleRazorpayPayment({
+                adapter,
+                source: "server_verify",
+                event: "razorpay.api.captured",
+                razorpayOrderId: rzpOrderId,
+                razorpayPaymentId: capturedPayment?.id || null,
+                orderIdHints: [resolvedOrder?.id, orderId],
+                amountPaise: paidAmountPaise,
+                currency: capturedPayment?.currency || "INR",
+                method: capturedPayment?.method || "upi",
+                acquirerData:
+                  (capturedPayment as { acquirer_data?: Record<string, unknown> } | undefined)
+                    ?.acquirer_data || null,
+                fetchRazorpayOrderMetadata: fetchRazorpayOrderMetadataDefault,
+              });
             }
 
             return NextResponse.json({
               verified: true,
               status: "PAID",
-              orderId: orderRecord?.id || orderId,
-              orderNumber: orderRecord?.order_number,
-              merchantTransactionId: razorpayOrderId,
-              providerReferenceId: successfulPayment.id,
-              amountPaise: Number(successfulPayment.amount),
-              amountRupees: paiseToRupees(Number(successfulPayment.amount)),
+              orderId: resolvedOrder?.id || orderId,
+              orderNumber: resolvedOrder?.order_number,
+              merchantTransactionId: rzpOrderId,
+              providerReferenceId: capturedPayment?.id || null,
+              amountPaise: paidAmountPaise,
+              amountRupees: paiseToRupees(paidAmountPaise),
               message: "Razorpay payment verified as captured & settled.",
             });
           }
@@ -164,50 +160,56 @@ export async function GET(req: NextRequest) {
         }
       }
 
-      // Check recent payments by matching notes.orderId
+      // 3. Fallback scan of recent captured payments by notes.orderId (for orders where create-order didn't persist mtx)
       try {
-        const recentPayments = await razorpay.payments.all({ count: 100 });
-        const matched = (recentPayments?.items || []).find((p: { notes?: Record<string, string>; status: string; id: string; order_id: string; amount: number | string }) => {
-          const noteOrdId = p.notes?.orderId;
-          const isMatch = noteOrdId && (
-            noteOrdId === orderRecord?.id ||
-            noteOrdId === orderRecord?.order_number ||
-            noteOrdId === orderId
-          );
-          return isMatch && (p.status === "captured" || p.status === "authorized");
-        });
+        const recentPayments = await razorpay.payments.all({ count: 50 });
+        const matched = (recentPayments?.items || []).find(
+          (p: {
+            notes?: Record<string, string>;
+            status: string;
+            id: string;
+            order_id: string;
+            amount: number | string;
+          }) => {
+            const noteOrdId = p.notes?.orderId || p.notes?.order_id;
+            const isMatch =
+              noteOrdId &&
+              (noteOrdId === resolvedOrder?.id ||
+                noteOrdId === resolvedOrder?.order_number ||
+                noteOrdId === orderId);
+            return isMatch && p.status === "captured";
+          }
+        );
 
         if (matched) {
-          if (supabaseAdmin) {
-            if (orderRecord?.id) {
-              await supabaseAdmin.from("orders").update({
-                payment_status: "PAID",
-                payment_method: "upi_online",
-                updated_at: new Date().toISOString(),
-              }).eq("id", orderRecord.id);
-            }
-            if (paymentRecord?.id) {
-              await supabaseAdmin.from("payments").update({
-                status: "PAID",
-                provider: "razorpay",
-                merchant_transaction_id: matched.order_id || paymentRecord.merchant_transaction_id,
-                provider_reference_id: matched.id,
-                settled_at: new Date().toISOString(),
-                updated_at: new Date().toISOString(),
-              }).eq("id", paymentRecord.id);
-            }
+          const matchedAmount = Number(matched.amount);
+          if (adapter) {
+            await settleRazorpayPayment({
+              adapter,
+              source: "server_verify",
+              event: "razorpay.api.scan",
+              razorpayOrderId: matched.order_id,
+              razorpayPaymentId: matched.id,
+              orderIdHints: [resolvedOrder?.id, orderId],
+              amountPaise: matchedAmount,
+              currency: matched.currency || "INR",
+              method: matched.method || "upi",
+              acquirerData:
+                (matched as { acquirer_data?: Record<string, unknown> }).acquirer_data || null,
+              fetchRazorpayOrderMetadata: fetchRazorpayOrderMetadataDefault,
+            });
           }
 
           return NextResponse.json({
             verified: true,
             status: "PAID",
-            orderId: orderRecord?.id || orderId,
-            orderNumber: orderRecord?.order_number,
+            orderId: resolvedOrder?.id || orderId,
+            orderNumber: resolvedOrder?.order_number,
             merchantTransactionId: matched.order_id,
             providerReferenceId: matched.id,
-            amountPaise: Number(matched.amount),
-            amountRupees: paiseToRupees(Number(matched.amount)),
-            message: "Matched payment in Razorpay records as settled.",
+            amountPaise: matchedAmount,
+            amountRupees: paiseToRupees(matchedAmount),
+            message: "Matched captured payment in Razorpay records.",
           });
         }
       } catch (recentErr) {
@@ -215,14 +217,24 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    const currentDbStatus = normalizePaymentStatus(
+      resolvedOrder?.payment_status || paymentRecord?.status || "PENDING"
+    );
+
     return NextResponse.json({
       verified: false,
-      status: "PENDING",
-      merchantTransactionId: paymentRecord?.merchant_transaction_id || mtx,
-      message: "Payment is pending authorization in Razorpay gateway.",
+      status: currentDbStatus === "FAILED" ? "FAILED" : "PENDING",
+      merchantTransactionId: paymentRecord?.merchant_transaction_id || mtx || null,
+      message:
+        currentDbStatus === "FAILED"
+          ? "Last payment attempt failed. Please retry payment."
+          : "Payment is pending confirmation from Razorpay.",
     });
   } catch (err: unknown) {
     console.error("Payment Verification Error:", err);
-    return NextResponse.json({ error: safeServerError(err, "Verification route failure") }, { status: 500 });
+    return NextResponse.json(
+      { error: safeServerError(err, "Verification route failure") },
+      { status: 500 }
+    );
   }
 }

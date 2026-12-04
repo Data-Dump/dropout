@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import {
@@ -16,6 +16,10 @@ import { useRestaurant } from "@/lib/store/restaurant-store";
 import { PaymentMethod } from "@/types";
 import { initiateRazorpayPayment } from "@/lib/payments/razorpay-client";
 import {
+  BrowserWarningScreen,
+  useBrowserCompatibility,
+} from "@/components/common/browser-compatibility-guard";
+import {
   CreditCard,
   CheckCircle2,
   MapPin,
@@ -26,6 +30,7 @@ import {
   ShieldCheck,
   Receipt,
   Ticket,
+  AlertTriangle,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -53,12 +58,30 @@ export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
   const [customerPhone, setCustomerPhone] = useState("");
   const [notes, setNotes] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showBrowserGuide, setShowBrowserGuide] = useState(false);
+
+  const { report: compatReport, refresh: refreshCompat } = useBrowserCompatibility();
+  const isOnlinePaymentCompatible = compatReport ? compatReport.isCompatible : true;
+
+  useEffect(() => {
+    if (compatReport && !compatReport.isCompatible && paymentMethod === "upi_online") {
+      setPaymentMethod("counter");
+    }
+  }, [compatReport, paymentMethod]);
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isOrderingEnabled) {
       toast.error("We are wrapping up for the day and won't be taking online orders right now.");
       return;
+    }
+    if (paymentMethod === "upi_online") {
+      const latestCompat = refreshCompat();
+      if (!latestCompat.isCompatible) {
+        setShowBrowserGuide(true);
+        toast.error("Online payment is unsupported in this browser. Open in Chrome or Safari.");
+        return;
+      }
     }
     if (!selectedTable) {
       toast.error("Please select a dining table before placing your order.");
@@ -105,7 +128,7 @@ export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
           customerName: trimmedName,
           customerPhone: cleanPhone,
           onSuccess: async () => {
-            updatePaymentStatus(order.id, "PAID");
+            updatePaymentStatus(order.id, "PAID", { localOnly: true });
             toast.success(`Order #${order.orderNumber} paid & confirmed!`, {
               description: `Delivering directly to ${order.tableNumber}`,
             });
@@ -150,6 +173,7 @@ export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
   const totalItemsCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg p-0 overflow-hidden max-h-[92vh] flex flex-col">
         {/* Header with Table Number */}
@@ -266,12 +290,35 @@ export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
             <label className="text-xs font-bold text-foreground uppercase tracking-wider block">
               Choose Payment Option
             </label>
+
+            {compatReport && !isOnlinePaymentCompatible && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 flex items-start justify-between gap-2.5">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="font-bold">Online payments disabled in this browser</p>
+                    <p className="text-[11px] text-amber-900">
+                      Open in {compatReport.os === "android" ? "Chrome" : compatReport.os === "ios" ? "Safari" : "a recommended browser"} for UPI, or use Pay at Counter.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowBrowserGuide(true)}
+                  className="shrink-0 px-2.5 py-1.5 rounded-lg bg-[#C35B29] text-white font-bold text-[11px]"
+                >
+                  Fix Browser
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {/* Pay Online via Razorpay */}
               <button
                 type="button"
+                disabled={!isOnlinePaymentCompatible}
                 onClick={() => setPaymentMethod("upi_online")}
-                className={`flex flex-col p-3.5 rounded-xl border text-left transition-all relative ${
+                className={`flex flex-col p-3.5 rounded-xl border text-left transition-all relative disabled:opacity-50 disabled:cursor-not-allowed ${
                   paymentMethod === "upi_online"
                     ? "border-primary bg-primary/5 ring-1 ring-primary shadow-xs"
                     : "border-border/80 bg-card hover:bg-muted/40"
@@ -424,5 +471,13 @@ export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
         </form>
       </DialogContent>
     </Dialog>
+
+    {showBrowserGuide && compatReport && (
+      <BrowserWarningScreen
+        report={compatReport}
+        onContinueCounterOnly={() => setShowBrowserGuide(false)}
+      />
+    )}
+    </>
   );
 }

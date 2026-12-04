@@ -12,6 +12,10 @@ import { formatCurrency, normalizePaymentStatus } from "@/lib/utils";
 import { Order } from "@/types";
 import { initiateRazorpayPayment } from "@/lib/payments/razorpay-client";
 import {
+  BrowserWarningScreen,
+  useBrowserCompatibility,
+} from "@/components/common/browser-compatibility-guard";
+import {
   CheckCircle2,
   CheckCircle,
   MapPin,
@@ -22,22 +26,9 @@ import {
   Ticket,
   CreditCard,
   ShieldCheck,
+  AlertTriangle,
 } from "lucide-react";
 import { toast } from "sonner";
-
-interface PaymentSessionData {
-  paymentUrl: string;
-  qrImage: string;
-  upiUri: string;
-  merchantTransactionId: string;
-  intentLinks: {
-    generic: string;
-    phonepe: string;
-    gpay: string;
-    paytm: string;
-    bhim: string;
-  };
-}
 
 export default function OrderTrackingPage() {
   const params = useParams();
@@ -47,26 +38,32 @@ export default function OrderTrackingPage() {
   const storeOrder = getOrderById(orderId);
   const [remoteOrder, setRemoteOrder] = useState<Order | null>(null);
   const [isLoading, setIsLoading] = useState(!storeOrder);
-
-  // PhonePe UPI Payment Session state
-  const [paymentSession, setPaymentSession] = useState<PaymentSessionData | null>(null);
   const [isVerifyingPayment, setIsVerifyingPayment] = useState(false);
+  const [showBrowserGuide, setShowBrowserGuide] = useState(false);
 
-  // Active order object from local store or fetched API
-  const order: Order | undefined = storeOrder || remoteOrder || undefined;
+  const { report: compatReport, refresh: refreshCompat } = useBrowserCompatibility();
+  const isOnlinePaymentCompatible = compatReport ? compatReport.isCompatible : true;
 
-  // Supabase Realtime subscription & initial fetch if not in local store
+  // Prefer fresh remoteOrder fields when polled/fetched so webhook updates supersede cached local state
+  const order: Order | undefined = remoteOrder || storeOrder || undefined;
+
+  // Always fetch authoritative order snapshot on mount/reload so webhook updates while phone was off reflect immediately
   useEffect(() => {
     let isMounted = true;
 
-    if (!storeOrder && orderId) {
-      fetch(`/api/orders?orderId=${encodeURIComponent(orderId)}`)
+    if (orderId) {
+      fetch(`/api/orders?orderId=${encodeURIComponent(orderId)}`, { cache: "no-store" })
         .then((res) => res.json())
         .then((data) => {
           if (!isMounted) return;
           if (Array.isArray(data?.orders)) {
             const found = data.orders.find((o: Order) => o.id === orderId || o.orderNumber === orderId);
-            if (found) setRemoteOrder(found);
+            if (found) {
+              setRemoteOrder(found);
+              if (normalizePaymentStatus(found.paymentStatus) === "PAID") {
+                updatePaymentStatus(found.id, "PAID", { localOnly: true });
+              }
+            }
           }
           setIsLoading(false);
         })
@@ -80,66 +77,38 @@ export default function OrderTrackingPage() {
     return () => {
       isMounted = false;
     };
-  }, [orderId, storeOrder]);
+  }, [orderId, updatePaymentStatus]);
 
-  // Request PhonePe UPI Payment Session if UPI Online is chosen and pending
-  useEffect(() => {
-    if (!order || order.paymentMethod !== "upi_online" || normalizePaymentStatus(order.paymentStatus) === "PAID") {
-      return;
-    }
-
-    let isMounted = true;
-
-    async function initPaymentSession() {
-      try {
-        const res = await fetch("/api/payments/create", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            orderId: order?.id,
-            orderNumber: order?.orderNumber,
-            amountPaise: order?.totalPaise || Math.round((order?.total || 0) * 100),
-            customerName: order?.customerName,
-            customerPhone: order?.customerPhone,
-            idempotencyKey: order?.idempotencyKey,
-          }),
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          if (isMounted && data?.success) {
-            const sessionData = data.session || data;
-            setPaymentSession(sessionData);
-          }
-        }
-      } catch (err) {
-        console.warn("Could not initiate online payment session:", err);
-      }
-    }
-
-    initPaymentSession();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [order]);
-
-  // Verify payment status with server
+  // Verify payment status with server (webhook confirmation + Razorpay API check)
   const handleVerifyPayment = useCallback(async (isAutoPoll = false) => {
     if (!order) return;
     if (!isAutoPoll) setIsVerifyingPayment(true);
 
     try {
-      const mtx = paymentSession?.merchantTransactionId || "";
-      const res = await fetch(`/api/payments/verify?orderId=${encodeURIComponent(order.id)}&mtx=${encodeURIComponent(mtx)}`);
+      const res = await fetch(
+        `/api/payments/verify?orderId=${encodeURIComponent(order.id)}`,
+        { cache: "no-store" }
+      );
       if (res.ok) {
         const data = await res.json();
         if (data?.status === "PAID") {
-          updatePaymentStatus(order.id, "PAID");
-          setRemoteOrder((prev) => (prev ? { ...prev, paymentStatus: "PAID" } : prev));
-          toast.success("Payment verified successfully via Razorpay!");
+          updatePaymentStatus(order.id, "PAID", { localOnly: true });
+          setRemoteOrder((prev) =>
+            prev ? { ...prev, paymentStatus: "PAID" } : { ...order, paymentStatus: "PAID" }
+          );
+          if (!isAutoPoll) {
+            toast.success("Payment verified successfully via Razorpay!");
+          }
+        } else if (data?.status === "FAILED") {
+          updatePaymentStatus(order.id, "FAILED", { localOnly: true });
+          setRemoteOrder((prev) =>
+            prev ? { ...prev, paymentStatus: "FAILED" } : { ...order, paymentStatus: "FAILED" }
+          );
+          if (!isAutoPoll) {
+            toast.info("Last payment attempt failed. You can retry below or pay at counter.");
+          }
         } else if (!isAutoPoll) {
-          toast.info("Payment is still pending authorization.");
+          toast.info("Payment is still pending confirmation.");
         }
       }
     } catch (e) {
@@ -147,23 +116,43 @@ export default function OrderTrackingPage() {
     } finally {
       if (!isAutoPoll) setIsVerifyingPayment(false);
     }
-  }, [order, paymentSession, updatePaymentStatus]);
+  }, [order, updatePaymentStatus]);
 
-  // Auto-poll payment status while unpaid
+  // Auto-poll & immediate focus/visibility re-check while unpaid
   useEffect(() => {
     if (!order) return;
     const isPaid = normalizePaymentStatus(order.paymentStatus) === "PAID";
     if (isPaid) return;
 
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        handleVerifyPayment(true);
+      }
+    };
+
     const interval = setInterval(() => {
       handleVerifyPayment(true);
     }, 4000);
 
-    return () => clearInterval(interval);
+    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+    };
   }, [order, handleVerifyPayment]);
 
   const handlePayWithRazorpay = async () => {
     if (!order) return;
+    const latestCompat = refreshCompat();
+    if (!latestCompat.isCompatible) {
+      setShowBrowserGuide(true);
+      toast.error("Please open this website in Chrome or Safari to pay online.");
+      return;
+    }
+
     setIsVerifyingPayment(true);
     try {
       await initiateRazorpayPayment({
@@ -173,11 +162,14 @@ export default function OrderTrackingPage() {
         customerName: order.customerName,
         customerPhone: order.customerPhone,
         onSuccess: async () => {
-          updatePaymentStatus(order.id, "PAID");
-          setRemoteOrder((prev) => (prev ? { ...prev, paymentStatus: "PAID" } : prev));
+          updatePaymentStatus(order.id, "PAID", { localOnly: true });
+          setRemoteOrder((prev) =>
+            prev ? { ...prev, paymentStatus: "PAID" } : { ...order, paymentStatus: "PAID" }
+          );
           toast.success("Payment verified! Order marked as PAID.");
         },
         onFailure: (errMsg) => {
+          handleVerifyPayment(true);
           toast.error(`Payment not completed: ${errMsg}`);
         },
       });
@@ -373,9 +365,35 @@ export default function OrderTrackingPage() {
                 </div>
               </div>
               <Badge variant="amber" className="animate-pulse font-bold text-xs">
-                Awaiting Payment
+                {paymentStatus === "FAILED" ? "Payment Failed" : "Awaiting Payment"}
               </Badge>
             </div>
+
+            {paymentStatus === "FAILED" && (
+              <div className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-900">
+                Your last UPI/card attempt did not go through. You can safely retry below or pay at the billing counter.
+              </div>
+            )}
+
+            {compatReport && !isOnlinePaymentCompatible && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 flex items-start justify-between gap-2.5">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+                  <span>
+                    Your current browser may not support Razorpay UPI redirects. Open in{" "}
+                    <strong>{compatReport.os === "android" ? "Chrome" : compatReport.os === "ios" ? "Safari" : "a recommended browser"}</strong>{" "}
+                    to complete online payment.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowBrowserGuide(true)}
+                  className="shrink-0 px-2.5 py-1.5 rounded-lg bg-[#C35B29] text-white font-bold text-[11px]"
+                >
+                  Open Browser
+                </button>
+              </div>
+            )}
 
             <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-1">
               <div className="w-full sm:w-auto space-y-1">
@@ -392,12 +410,18 @@ export default function OrderTrackingPage() {
                 <button
                   type="button"
                   onClick={handlePayWithRazorpay}
-                  disabled={isVerifyingPayment}
+                  disabled={isVerifyingPayment || !isOnlinePaymentCompatible}
                   className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-primary hover:bg-primary/95 text-white font-black text-xs sm:text-sm shadow-md transition-all active:scale-95 disabled:opacity-60"
                 >
                   <ShieldCheck className="h-4 w-4" />
                   <span>
-                    {isVerifyingPayment ? "Processing..." : `Pay with Razorpay (${formatCurrency(order.total)})`}
+                    {!isOnlinePaymentCompatible
+                      ? "Switch Browser to Pay Online"
+                      : isVerifyingPayment
+                      ? "Processing..."
+                      : paymentStatus === "FAILED"
+                      ? `Retry Razorpay (${formatCurrency(order.total)})`
+                      : `Pay with Razorpay (${formatCurrency(order.total)})`}
                   </span>
                 </button>
               </div>
@@ -509,6 +533,13 @@ export default function OrderTrackingPage() {
       </main>
 
       <Footer />
+
+      {showBrowserGuide && compatReport && (
+        <BrowserWarningScreen
+          report={compatReport}
+          onContinueCounterOnly={() => setShowBrowserGuide(false)}
+        />
+      )}
     </div>
   );
 }

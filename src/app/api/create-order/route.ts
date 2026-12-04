@@ -3,6 +3,11 @@ import { getRazorpayClient } from "@/lib/payments/razorpay";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 import { safeServerError } from "@/lib/security/sanitize";
+import {
+  createSupabasePaymentAdapter,
+  recordRazorpayOrderAttempt,
+  settleRazorpayPayment,
+} from "@/lib/payments/reconcile";
 
 export const dynamic = "force-dynamic";
 
@@ -32,23 +37,96 @@ export async function POST(req: NextRequest) {
     const rawAmount = body.amount !== undefined ? body.amount : body.amountPaise;
     let amount = Number(rawAmount);
 
-    // Server-authoritative amount verification against Supabase order if orderId is provided
+    // Initialize Razorpay Client early so we can check prior unpaid/paid attempts before issuing retries
+    let razorpay;
+    try {
+      razorpay = getRazorpayClient();
+    } catch (authErr) {
+      const msg =
+        authErr instanceof Error
+          ? authErr.message
+          : "Razorpay credentials are missing on server. Please check Vercel Environment Variables.";
+      console.error("Razorpay Authentication Configuration Error:", msg);
+      return NextResponse.json({ error: msg }, { status: 401 });
+    }
+
+    // Server-authoritative amount verification & duplicate payment guard against Supabase order
     const supabaseAdmin = getSupabaseAdminClient();
-    if (body.orderId && supabaseAdmin) {
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.orderId);
-      const { data: existingOrder } = await supabaseAdmin
-        .from("orders")
-        .select("total_paise, payment_status")
-        .eq(isUuid ? "id" : "order_number", body.orderId)
-        .maybeSingle();
+    const adapter = createSupabasePaymentAdapter(supabaseAdmin);
+    let targetOrderId = body.orderId || "";
+    let targetOrderNumber = "";
+
+    if (body.orderId && adapter) {
+      const existingOrder = await adapter.findOrderByIdOrNumber(body.orderId);
 
       if (existingOrder) {
-        if (String(existingOrder.payment_status || "").toUpperCase() === "PAID") {
+        targetOrderId = existingOrder.id;
+        targetOrderNumber = existingOrder.order_number;
+        const existingPayment = await adapter.findPaymentByOrderId(existingOrder.id);
+
+        if (
+          String(existingOrder.payment_status || "").toUpperCase() === "PAID" ||
+          String(existingPayment?.status || "").toUpperCase() === "PAID"
+        ) {
+          if (String(existingOrder.payment_status || "").toUpperCase() !== "PAID") {
+            await settleRazorpayPayment({
+              adapter,
+              source: "server_verify",
+              event: "pre_create_sync",
+              razorpayOrderId: existingPayment?.merchant_transaction_id,
+              razorpayPaymentId: existingPayment?.provider_reference_id,
+              orderIdHints: [existingOrder.id],
+              amountPaise: existingOrder.total_paise,
+              currency: "INR",
+            });
+          }
           return NextResponse.json(
-            { error: "Order has already been paid." },
+            { error: "Order has already been paid.", alreadyPaid: true },
             { status: 400 }
           );
         }
+
+        // Before issuing a retry Razorpay order, verify if a previous attempt actually captured at Razorpay
+        const priorOrderIds = new Set<string>();
+        if (existingPayment?.merchant_transaction_id?.startsWith("order_")) {
+          priorOrderIds.add(existingPayment.merchant_transaction_id);
+        }
+        const rawList = (existingPayment?.raw_payload as Record<string, unknown> | null)?.razorpay_order_ids;
+        if (Array.isArray(rawList)) {
+          for (const id of rawList) {
+            if (typeof id === "string" && id.startsWith("order_")) priorOrderIds.add(id);
+          }
+        }
+
+        for (const prevRzpOrderId of Array.from(priorOrderIds).slice(-3)) {
+          try {
+            const prevPayments = await razorpay.orders.fetchPayments(prevRzpOrderId);
+            const captured = (prevPayments?.items || []).find(
+              (p: { status: string }) => p.status === "captured"
+            );
+            if (captured) {
+              await settleRazorpayPayment({
+                adapter,
+                source: "server_verify",
+                event: "pre_create_reconcile",
+                razorpayOrderId: prevRzpOrderId,
+                razorpayPaymentId: captured.id,
+                orderIdHints: [existingOrder.id],
+                amountPaise: Number(captured.amount),
+                currency: captured.currency || "INR",
+                method: captured.method || "upi",
+                acquirerData: (captured as { acquirer_data?: Record<string, unknown> }).acquirer_data || null,
+              });
+              return NextResponse.json(
+                { error: "Order has already been paid.", alreadyPaid: true },
+                { status: 400 }
+              );
+            }
+          } catch {
+            // Continue creating fresh retry order if previous order check is unavailable
+          }
+        }
+
         amount = Number(existingOrder.total_paise);
       }
     }
@@ -64,86 +142,31 @@ export async function POST(req: NextRequest) {
     }
 
     const currency = (body.currency || "INR").toUpperCase();
-    const receipt = body.receipt || body.orderId || `rcpt_${Date.now()}`;
+    const receipt = body.receipt || targetOrderNumber || targetOrderId || `rcpt_${Date.now()}`;
 
-    // Initialize Razorpay Client
-    let razorpay;
-    try {
-      razorpay = getRazorpayClient();
-    } catch (authErr) {
-      const msg =
-        authErr instanceof Error
-          ? authErr.message
-          : "Razorpay credentials are missing on server. Please check Vercel Environment Variables.";
-      console.error("Razorpay Authentication Configuration Error:", msg);
-      return NextResponse.json(
-        {
-          error: msg,
-        },
-        { status: 401 }
-      );
-    }
-
-    // Call Razorpay API to create order
     const options = {
-      amount: Math.round(amount), // in paise
+      amount: Math.round(amount),
       currency,
-      receipt: receipt.substring(0, 40), // Razorpay receipt limit 40 chars
+      receipt: receipt.substring(0, 40),
       notes: {
-        orderId: body.orderId || "",
+        orderId: targetOrderId || body.orderId || "",
+        orderNumber: targetOrderNumber || "",
         ...(body.notes || {}),
       },
     };
 
     const razorpayOrder = await razorpay.orders.create(options);
 
-    // If orderId is provided, link or update payment record in Supabase
-    if (body.orderId && supabaseAdmin) {
+    if (targetOrderId && adapter) {
       try {
-        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.orderId);
-        
-        // Find existing order id if orderNumber was passed
-        let targetOrderId = body.orderId;
-        if (!isUuid) {
-          const { data: ord } = await supabaseAdmin
-            .from("orders")
-            .select("id")
-            .eq("order_number", body.orderId)
-            .maybeSingle();
-          if (ord?.id) {
-            targetOrderId = ord.id;
-          }
-        }
-
-        // Check if payment row already exists for this order
-        const { data: existingPayment } = await supabaseAdmin
-          .from("payments")
-          .select("id")
-          .eq("order_id", targetOrderId)
-          .maybeSingle();
-
-        if (existingPayment?.id) {
-          await supabaseAdmin
-            .from("payments")
-            .update({
-              merchant_transaction_id: razorpayOrder.id,
-              provider: "razorpay",
-              status: "PENDING",
-              amount_paise: Math.round(amount),
-              updated_at: new Date().toISOString(),
-            })
-            .eq("id", existingPayment.id);
-        } else {
-          await supabaseAdmin.from("payments").insert({
-            order_id: targetOrderId,
-            amount_paise: Math.round(amount),
-            status: "PENDING",
-            provider: "razorpay",
-            merchant_transaction_id: razorpayOrder.id,
-          });
-        }
+        await recordRazorpayOrderAttempt({
+          adapter,
+          posOrderId: targetOrderId,
+          amountPaise: Math.round(amount),
+          razorpayOrderId: razorpayOrder.id,
+        });
       } catch (dbErr) {
-        console.warn("Could not log Razorpay order to Supabase payments table:", dbErr);
+        console.warn("Could not log Razorpay order attempt to Supabase payments table:", dbErr);
       }
     }
 
@@ -160,9 +183,7 @@ export async function POST(req: NextRequest) {
   } catch (error: unknown) {
     console.error("Error creating Razorpay order:", error);
 
-    // Handle authentication error code specifically if present
-    const statusCode =
-      (error as { statusCode?: number })?.statusCode === 401 ? 401 : 500;
+    const statusCode = (error as { statusCode?: number })?.statusCode === 401 ? 401 : 500;
 
     return NextResponse.json(
       {

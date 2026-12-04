@@ -1,6 +1,7 @@
 "use client";
 
 import { toast } from "sonner";
+import { probeCurrentBrowser } from "@/lib/browser/compatibility";
 
 export interface RazorpaySuccessResponse {
   razorpay_payment_id: string;
@@ -71,14 +72,43 @@ export function loadRazorpayScript(): Promise<boolean> {
       return;
     }
 
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src="https://checkout.razorpay.com/v1/checkout.js"]'
+    );
+
+    const finishWithTimeout = (targetScript: HTMLScriptElement) => {
+      let settled = false;
+      const done = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        resolve(ok);
+      };
+
+      const timer = window.setTimeout(() => {
+        done(Boolean(window.Razorpay));
+      }, 10000);
+
+      targetScript.addEventListener("load", () => done(Boolean(window.Razorpay)), { once: true });
+      targetScript.addEventListener(
+        "error",
+        () => {
+          console.error("Failed to load Razorpay SDK");
+          done(false);
+        },
+        { once: true }
+      );
+    };
+
+    if (existing) {
+      finishWithTimeout(existing);
+      return;
+    }
+
     const script = document.createElement("script");
     script.src = "https://checkout.razorpay.com/v1/checkout.js";
     script.async = true;
-    script.onload = () => resolve(true);
-    script.onerror = () => {
-      console.error("Failed to load Razorpay SDK");
-      resolve(false);
-    };
+    finishWithTimeout(script);
     document.body.appendChild(script);
   });
 }
@@ -106,10 +136,21 @@ export async function initiateRazorpayPayment({
   onDismiss?: () => void;
 }): Promise<void> {
   try {
+    // 0. Check browser compatibility before launching online checkout
+    const compat = probeCurrentBrowser();
+    if (!compat.isCompatible) {
+      const err =
+        compat.reasons[0] ||
+        "Your browser does not support online payments. Please open this website in Chrome or Safari.";
+      toast.error(err);
+      onFailure?.(err);
+      return;
+    }
+
     // 1. Ensure SDK script is loaded
     const scriptLoaded = await loadRazorpayScript();
     if (!scriptLoaded || !window.Razorpay) {
-      const err = "Payment gateway failed to initialize. Please check your internet connection.";
+      const err = "Payment gateway failed to initialize. Please check your internet connection or switch to Chrome/Safari.";
       toast.error(err);
       onFailure?.(err);
       return;
@@ -131,6 +172,15 @@ export async function initiateRazorpayPayment({
     });
 
     const createData = await createRes.json();
+    if (createData?.alreadyPaid) {
+      toast.success("This order has already been confirmed as PAID!");
+      await onSuccess({
+        razorpay_order_id: "",
+        razorpay_payment_id: "",
+        razorpay_signature: "",
+      });
+      return;
+    }
     if (!createRes.ok || !createData.order_id) {
       const errMsg = createData.error || "Unable to generate payment order";
       toast.error(errMsg);

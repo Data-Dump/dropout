@@ -1,8 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
-import { verifyRazorpaySignature } from "@/lib/payments/razorpay";
+import { getRazorpayClient, verifyRazorpaySignature } from "@/lib/payments/razorpay";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 import { safeServerError } from "@/lib/security/sanitize";
+import {
+  createSupabasePaymentAdapter,
+  fetchRazorpayOrderMetadataDefault,
+  settleRazorpayPayment,
+} from "@/lib/payments/reconcile";
 
 export const dynamic = "force-dynamic";
 
@@ -25,7 +30,6 @@ export async function POST(req: NextRequest) {
     }
 
     const body = (await req.json()) as VerifyPaymentRequest;
-
     const {
       razorpay_order_id,
       razorpay_payment_id,
@@ -33,18 +37,18 @@ export async function POST(req: NextRequest) {
       orderId,
     } = body;
 
-    // Validate required fields
     if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
       return NextResponse.json(
         {
           success: false,
-          error: "Missing required payment parameters: razorpay_order_id, razorpay_payment_id, and razorpay_signature are required.",
+          error:
+            "Missing required payment parameters: razorpay_order_id, razorpay_payment_id, and razorpay_signature are required.",
         },
         { status: 400 }
       );
     }
 
-    // Verify HMAC-SHA256 signature
+    // 1. Verify HMAC-SHA256 checkout signature using server RAZORPAY_KEY_SECRET
     const isValid = verifyRazorpaySignature({
       orderId: razorpay_order_id,
       paymentId: razorpay_payment_id,
@@ -53,9 +57,8 @@ export async function POST(req: NextRequest) {
 
     if (!isValid) {
       console.warn(
-        `[Razorpay Signature Mismatch] Order: ${razorpay_order_id}, Payment: ${razorpay_payment_id}`
+        `[Razorpay Callback Verification Mismatch] rzpOrder=${razorpay_order_id} rzpPayment=${razorpay_payment_id}`
       );
-      // Mismatch: return 400, do NOT mark as paid
       return NextResponse.json(
         {
           success: false,
@@ -65,53 +68,69 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Signature matches: mark as paid in database if orderId is provided
-    if (orderId) {
-      const supabaseAdmin = getSupabaseAdminClient();
-      if (supabaseAdmin) {
-        try {
-          const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderId);
-          const { data: ord } = await supabaseAdmin
-            .from("orders")
-            .update({
-              payment_status: "PAID",
-              payment_method: "upi_online",
-              updated_at: new Date().toISOString(),
-            })
-            .eq(isUuid ? "id" : "order_number", orderId)
-            .select("id")
-            .maybeSingle();
+    // 2. Fetch authoritative transaction details from Razorpay API if available (additional check)
+    let amountPaise: number | null = null;
+    let currency = "INR";
+    let method: string | null = null;
+    let bank: string | null = null;
+    let wallet: string | null = null;
+    let acquirerData: Record<string, unknown> | null = null;
+    let noteOrderId: string | undefined;
 
-          const targetOrderId = ord?.id || (isUuid ? orderId : null);
+    try {
+      const razorpay = getRazorpayClient();
+      const paymentEntity = (await razorpay.payments.fetch(razorpay_payment_id)) as {
+        amount?: number | string;
+        currency?: string;
+        method?: string;
+        bank?: string | null;
+        wallet?: string | null;
+        status?: string;
+        acquirer_data?: Record<string, unknown>;
+        notes?: Record<string, string>;
+      };
+      if (paymentEntity) {
+        amountPaise = paymentEntity.amount ? Number(paymentEntity.amount) : null;
+        currency = paymentEntity.currency || "INR";
+        method = paymentEntity.method || null;
+        bank = paymentEntity.bank || null;
+        wallet = paymentEntity.wallet || null;
+        acquirerData = paymentEntity.acquirer_data || null;
+        noteOrderId = paymentEntity.notes?.orderId;
+      }
+    } catch {
+      // Signature already verified cleanly above; proceed with callback reconciliation
+    }
 
-          // Update payment record by order_id and/or merchant_transaction_id
-          if (targetOrderId) {
-            await supabaseAdmin
-              .from("payments")
-              .update({
-                status: "PAID",
-                provider: "razorpay",
-                merchant_transaction_id: razorpay_order_id,
-                provider_reference_id: razorpay_payment_id,
-                settled_at: new Date().toISOString(),
-                updated_at: new Date().toISOString(),
-              })
-              .eq("order_id", targetOrderId);
-          } else {
-            await supabaseAdmin
-              .from("payments")
-              .update({
-                status: "PAID",
-                provider: "razorpay",
-                provider_reference_id: razorpay_payment_id,
-                settled_at: new Date().toISOString(),
-                updated_at: new Date().toISOString(),
-              })
-              .eq("merchant_transaction_id", razorpay_order_id);
-          }
-        } catch (dbErr) {
-          console.warn("Could not update Supabase order payment status:", dbErr);
-        }
+    // 3. Reconcile idempotently in database (no duplicate updates if webhook already settled)
+    const supabaseAdmin = getSupabaseAdminClient();
+    const adapter = createSupabasePaymentAdapter(supabaseAdmin);
+
+    if (adapter) {
+      const result = await settleRazorpayPayment({
+        adapter,
+        source: "checkout_callback",
+        event: "checkout.verified",
+        razorpayOrderId: razorpay_order_id,
+        razorpayPaymentId: razorpay_payment_id,
+        orderIdHints: [orderId, noteOrderId],
+        amountPaise,
+        currency,
+        method,
+        bank,
+        wallet,
+        acquirerData,
+        fetchRazorpayOrderMetadata: fetchRazorpayOrderMetadataDefault,
+      });
+
+      if (result.outcome === "amount_mismatch" || result.outcome === "currency_mismatch") {
+        return NextResponse.json(
+          {
+            success: false,
+            error: "Payment amount or currency did not match the order total.",
+          },
+          { status: 400 }
+        );
       }
     }
 

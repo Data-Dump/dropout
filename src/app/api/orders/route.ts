@@ -825,16 +825,18 @@ export async function PATCH(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { orderId, status, paymentStatus } = body;
+    const { orderId, status, paymentStatus, paymentMethod } = body;
 
     if (!orderId) {
       return NextResponse.json({ error: "orderId is required" }, { status: 400 });
     }
 
     const normalizedNextStatus = status ? normalizeOrderStatus(status) : null;
+    const normalizedPaymentMethod =
+      paymentMethod === "counter" || paymentMethod === "upi_online" ? paymentMethod : null;
     if (
       session.role !== "superadmin" &&
-      (paymentStatus !== undefined || normalizedNextStatus === "CANCELLED")
+      (paymentStatus !== undefined || normalizedPaymentMethod !== null || normalizedNextStatus === "CANCELLED")
     ) {
       return NextResponse.json(
         { error: "Forbidden: Only SuperAdmin can modify payment status or cancel orders" },
@@ -852,6 +854,10 @@ export async function PATCH(req: NextRequest) {
 
     if (paymentStatus) {
       updates.payment_status = normalizePaymentStatus(paymentStatus);
+    }
+
+    if (normalizedPaymentMethod) {
+      updates.payment_method = normalizedPaymentMethod;
     }
 
     const supabaseAdmin = getSupabaseAdminClient();
@@ -896,15 +902,22 @@ export async function PATCH(req: NextRequest) {
       ? normalizePaymentStatus(String(updates.payment_status))
       : null;
 
-    if (data?.id && resolvedPaymentUpdate) {
+    if (data?.id && (resolvedPaymentUpdate || normalizedPaymentMethod)) {
       try {
+        const payUpdates: Record<string, unknown> = {
+          updated_at: new Date().toISOString(),
+        };
+        if (resolvedPaymentUpdate) {
+          payUpdates.status = resolvedPaymentUpdate;
+          payUpdates.settled_at = resolvedPaymentUpdate === "PAID" ? new Date().toISOString() : null;
+        }
+        if (normalizedPaymentMethod) {
+          payUpdates.payment_method = normalizedPaymentMethod;
+          payUpdates.provider = normalizedPaymentMethod === "counter" ? "counter" : "razorpay";
+        }
         let payQuery = supabaseAdmin
           .from("payments")
-          .update({
-            status: resolvedPaymentUpdate,
-            settled_at: resolvedPaymentUpdate === "PAID" ? new Date().toISOString() : null,
-            updated_at: new Date().toISOString(),
-          })
+          .update(payUpdates)
           .eq("order_id", data.id);
 
         if (resolvedPaymentUpdate === "CANCELLED") {

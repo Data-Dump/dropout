@@ -173,7 +173,7 @@ export async function GET(req: NextRequest) {
         amountPaise: Number(row.amount_paise),
         amount: paiseToRupees(Number(row.amount_paise)),
         status: resolvedStatus,
-        provider: row.provider || "razorpay",
+        provider: row.payment_method === "counter" ? "counter" : row.provider || "razorpay",
         merchantTransactionId: row.merchant_transaction_id || undefined,
         providerReferenceId: row.provider_reference_id || undefined,
         settledAt: row.settled_at || undefined,
@@ -204,22 +204,30 @@ export async function PATCH(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { orderId, paymentId, status } = body;
+    const { orderId, paymentId, status, paymentMethod } = body;
 
     if (!orderId && !paymentId) {
       return NextResponse.json({ error: "orderId or paymentId is required" }, { status: 400 });
     }
 
     const canonicalStatus = normalizePaymentStatus(status || "PAID");
+    const normalizedPaymentMethod =
+      paymentMethod === "counter" || paymentMethod === "upi_online" ? paymentMethod : null;
     const supabaseAdmin = getSupabaseAdminClient();
 
     if (supabaseAdmin) {
+      const paymentUpdates: Record<string, unknown> = {
+        status: canonicalStatus,
+        settled_at: canonicalStatus === "PAID" ? new Date().toISOString() : null,
+        updated_at: new Date().toISOString(),
+      };
+      if (normalizedPaymentMethod) {
+        paymentUpdates.payment_method = normalizedPaymentMethod;
+        paymentUpdates.provider = normalizedPaymentMethod === "counter" ? "counter" : "razorpay";
+      }
+
       if (paymentId && isValidUuid(paymentId)) {
-        await supabaseAdmin.from("payments").update({
-          status: canonicalStatus,
-          settled_at: canonicalStatus === "PAID" ? new Date().toISOString() : null,
-          updated_at: new Date().toISOString(),
-        }).eq("id", paymentId.trim());
+        await supabaseAdmin.from("payments").update(paymentUpdates).eq("id", paymentId.trim());
       }
 
       if (orderId) {
@@ -231,16 +239,16 @@ export async function PATCH(req: NextRequest) {
         }
 
         if (isValidUuid(foundOrderId)) {
-          await supabaseAdmin.from("payments").update({
-            status: canonicalStatus,
-            settled_at: canonicalStatus === "PAID" ? new Date().toISOString() : null,
-            updated_at: new Date().toISOString(),
-          }).eq("order_id", foundOrderId);
+          await supabaseAdmin.from("payments").update(paymentUpdates).eq("order_id", foundOrderId);
 
-          await supabaseAdmin.from("orders").update({
+          const orderUpdates: Record<string, unknown> = {
             payment_status: canonicalStatus,
             updated_at: new Date().toISOString(),
-          }).eq("id", foundOrderId);
+          };
+          if (normalizedPaymentMethod) {
+            orderUpdates.payment_method = normalizedPaymentMethod;
+          }
+          await supabaseAdmin.from("orders").update(orderUpdates).eq("id", foundOrderId);
         }
       }
     }

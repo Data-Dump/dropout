@@ -141,7 +141,7 @@ export function LiveOrdersView() {
   const handleMarkPaid = (orderId: string) => {
     stopNewOrderChime();
     setIsRinging(false);
-    updatePaymentStatus(orderId, "PAID");
+    updatePaymentStatus(orderId, "PAID", { paymentMethod: "counter" });
     toast.success("Payment marked as PAID at Counter");
   };
 

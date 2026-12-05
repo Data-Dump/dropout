@@ -23,7 +23,7 @@ import { SalesReportResponse } from "@/app/api/reports/route";
 
 export function SalesReportsView() {
   const { adminRole } = useRestaurant();
-  const [timeframe, setTimeframe] = useState<"today" | "week" | "month" | "custom">("today");
+  const [timeframe, setTimeframe] = useState<"today" | "yesterday" | "week" | "month" | "custom">("today");
   const [customStart, setCustomStart] = useState<string>(() => {
     const d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
     return getIstDateKey(d);
@@ -212,6 +212,14 @@ export function SalesReportsView() {
               }`}
             >
               Today
+            </button>
+            <button
+              onClick={() => setTimeframe("yesterday")}
+              className={`px-3 py-1.5 rounded-lg transition-all ${
+                timeframe === "yesterday" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Yesterday
             </button>
             <button
               onClick={() => setTimeframe("week")}

@@ -117,9 +117,9 @@ export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
         idempotencyKey,
       });
 
-      // If paying Online via Razorpay
+      // If paying Online via UPI
       if (paymentMethod === "upi_online") {
-        toast.info("Opening Razorpay secure checkout...");
+        toast.info("Opening secure UPI checkout...");
 
         await initiateRazorpayPayment({
           amountPaise: Math.round(cartTotal * 100),
@@ -144,7 +144,7 @@ export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
           },
           onDismiss: () => {
             toast.info(`Order #${order.orderNumber} placed (Pending Payment).`, {
-              description: "You can pay via Razorpay on the tracking page or at the counter.",
+              description: "You can pay online via UPI on the tracking page or at the counter.",
             });
             onOpenChange(false);
             router.push(`/order/${order.id}`);
@@ -313,7 +313,7 @@ export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
             )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {/* Pay Online via Razorpay */}
+              {/* Pay Online via UPI */}
               <button
                 type="button"
                 disabled={!isOnlinePaymentCompatible}
@@ -327,7 +327,7 @@ export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
                 <div className="flex items-center justify-between w-full mb-1">
                   <div className="flex items-center gap-1.5">
                     <CreditCard className="h-4 w-4 text-primary" />
-                    <span className="font-bold text-xs sm:text-sm text-foreground">Pay Online (Razorpay)</span>
+                    <span className="font-bold text-xs sm:text-sm text-foreground">Pay Online via UPI</span>
                   </div>
                   {paymentMethod === "upi_online" ? (
                     <CheckCircle2 className="h-4 w-4 text-primary" />
@@ -338,7 +338,7 @@ export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
                   )}
                 </div>
                 <p className="text-[11px] text-muted-foreground leading-relaxed">
-                  UPI (GPay, Paytm, BHIM), Cards & NetBanking via Razorpay.
+                  GPay, Paytm, PhonePe, BHIM & any UPI app.
                 </p>
               </button>
 
@@ -430,7 +430,7 @@ export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
             <p className="text-[11px] text-muted-foreground">
               {paymentMethod === "counter"
                 ? "You will get a Dining Token. Show it at the counter and pay via Cash or UPI so cooking can begin."
-                : "Secure online payment powered by Razorpay. Orders are verified and routed to the kitchen instantly."}
+                : "Pay online via UPI for instant verification and direct routing to the kitchen."}
             </p>
           </div>
 
@@ -460,7 +460,7 @@ export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
                   <ShieldCheck className="h-4 w-4" />
                   <span>
                     {paymentMethod === "upi_online"
-                      ? `Pay with Razorpay (${formatCurrency(cartTotal)})`
+                      ? `Pay Online via UPI (${formatCurrency(cartTotal)})`
                       : `Confirm & Pay at Counter (${formatCurrency(cartTotal)})`}
                   </span>
                   <ArrowRight className="h-4 w-4" />

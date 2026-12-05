@@ -81,7 +81,7 @@ export async function GET(req: NextRequest) {
     }
 
     const url = new URL(req.url);
-    const timeframe = url.searchParams.get("timeframe") || "today"; // "today" | "week" | "month" | "custom"
+    const timeframe = url.searchParams.get("timeframe") || "today"; // "today" | "yesterday" | "week" | "month" | "custom"
     const customStart = url.searchParams.get("startDate");
     const customEnd = url.searchParams.get("endDate");
 
@@ -92,6 +92,9 @@ export async function GET(req: NextRequest) {
 
     if (timeframe === "today") {
       startDate = getIstStartOfDay(now, 0);
+    } else if (timeframe === "yesterday") {
+      startDate = getIstStartOfDay(now, 1);
+      endDate = new Date(getIstStartOfDay(now, 0).getTime() - 1);
     } else if (timeframe === "week") {
       startDate = getIstStartOfDay(now, 7);
     } else if (timeframe === "month") {

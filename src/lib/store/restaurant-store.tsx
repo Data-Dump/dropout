@@ -82,7 +82,7 @@ interface RestaurantContextType {
   orders: Order[];
   placeOrder: (params: PlaceOrderParams) => Promise<Order>;
   updateOrderStatus: (orderId: string, status: OrderStatus) => void;
-  updatePaymentStatus: (orderId: string, status: PaymentStatus, options?: { localOnly?: boolean }) => void;
+  updatePaymentStatus: (orderId: string, status: PaymentStatus, options?: { localOnly?: boolean; paymentMethod?: PaymentMethod }) => void;
   deleteOrder: (orderId: string) => Promise<void>;
   clearAllOrders: () => Promise<void>;
   getOrderById: (orderId: string) => Order | undefined;
@@ -176,7 +176,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
   const isSyncingOrdersRef = useRef<boolean>(false);
   const lastOrdersSignatureRef = useRef<string>("");
   const pendingOrderMutationsRef = useRef<
-    Map<string, { status?: OrderStatus; paymentStatus?: PaymentStatus; expiresAt: number }>
+    Map<string, { status?: OrderStatus; paymentStatus?: PaymentStatus; paymentMethod?: PaymentMethod; expiresAt: number }>
   >(new Map());
 
   useEffect(() => {
@@ -599,8 +599,9 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
 
               const serverMatchesStatus = !pending.status || ord.status === pending.status;
               const serverMatchesPayment = !pending.paymentStatus || ord.paymentStatus === pending.paymentStatus;
+              const serverMatchesMethod = !pending.paymentMethod || ord.paymentMethod === pending.paymentMethod;
 
-              if (serverMatchesStatus && serverMatchesPayment) {
+              if (serverMatchesStatus && serverMatchesPayment && serverMatchesMethod) {
                 pendingOrderMutationsRef.current.delete(ord.id);
                 pendingOrderMutationsRef.current.delete(ord.orderNumber);
                 return ord;
@@ -610,6 +611,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
                 ...ord,
                 status: pending.status || ord.status,
                 paymentStatus: pending.paymentStatus || ord.paymentStatus,
+                paymentMethod: pending.paymentMethod || ord.paymentMethod,
               };
             });
 
@@ -1146,24 +1148,30 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
   const updatePaymentStatus = async (
     orderId: string,
     paymentStatus: PaymentStatus,
-    options?: { localOnly?: boolean }
+    options?: { localOnly?: boolean; paymentMethod?: PaymentMethod }
   ) => {
     const canonicalPaymentStatus = normalizePaymentStatus(paymentStatus);
     const prevPending = pendingOrderMutationsRef.current.get(orderId);
     pendingOrderMutationsRef.current.set(orderId, {
       ...prevPending,
       paymentStatus: canonicalPaymentStatus,
+      ...(options?.paymentMethod ? { paymentMethod: options.paymentMethod } : {}),
       expiresAt: Date.now() + 8000,
     });
 
     setOrders((prev) => {
       const next = prev.map((ord) =>
         ord.id === orderId || ord.orderNumber === orderId
-          ? { ...ord, paymentStatus: canonicalPaymentStatus, updatedAt: new Date().toISOString() }
+          ? {
+              ...ord,
+              paymentStatus: canonicalPaymentStatus,
+              ...(options?.paymentMethod ? { paymentMethod: options.paymentMethod } : {}),
+              updatedAt: new Date().toISOString(),
+            }
           : ord
       );
       lastOrdersSignatureRef.current = next
-        .map((o) => `${o.id}:${o.status}:${o.paymentStatus}:${o.items.length}`)
+        .map((o) => `${o.id}:${o.status}:${o.paymentStatus}:${o.paymentMethod}:${o.items.length}`)
         .join("|");
       return next;
     });
@@ -1176,7 +1184,11 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
       const res = await fetch("/api/orders", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orderId, paymentStatus: canonicalPaymentStatus }),
+        body: JSON.stringify({
+          orderId,
+          paymentStatus: canonicalPaymentStatus,
+          ...(options?.paymentMethod ? { paymentMethod: options.paymentMethod } : {}),
+        }),
       });
       if (!res.ok) {
         pendingOrderMutationsRef.current.delete(orderId);

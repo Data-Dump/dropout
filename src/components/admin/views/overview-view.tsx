@@ -452,8 +452,8 @@ export function OverviewView({ onNavigateTab }: OverviewViewProps) {
                       {normalizePaymentStatus(o.paymentStatus) !== "PAID" && normalizeOrderStatus(o.status) !== "CANCELLED" && (
                         <button
                           onClick={() => {
-                            updatePaymentStatus(o.id, "PAID");
-                            toast.success(`Order ${o.orderNumber} marked as Paid`);
+                            updatePaymentStatus(o.id, "PAID", { paymentMethod: "counter" });
+                            toast.success(`Order ${o.orderNumber} marked as Paid at Counter`);
                           }}
                           className="px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-300 font-bold text-[10px] hover:bg-emerald-100"
                         >

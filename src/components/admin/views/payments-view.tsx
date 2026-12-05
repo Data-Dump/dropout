@@ -186,15 +186,18 @@ export function PaymentsView() {
         const effectiveStatus: PaymentStatus = isOrderPaid
           ? "PAID"
           : isOrderRefunded
-          ? "REFUNDED"
-          : isOrderCancelled && basePaymentStatus !== "PAID" && basePaymentStatus !== "REFUNDED"
-          ? "CANCELLED"
-          : basePaymentStatus;
+            ? "REFUNDED"
+            : isOrderCancelled && basePaymentStatus !== "PAID" && basePaymentStatus !== "REFUNDED"
+              ? "CANCELLED"
+              : basePaymentStatus;
+
+        const resolvedPaymentMethod: PaymentMethod = matchedOrder?.paymentMethod || p.paymentMethod;
 
         return {
           ...p,
           status: effectiveStatus,
-          provider: "razorpay",
+          paymentMethod: resolvedPaymentMethod,
+          provider: resolvedPaymentMethod === "counter" ? "counter" : p.provider || "razorpay",
           items,
         };
       });
@@ -222,7 +225,7 @@ export function PaymentsView() {
         amountPaise: Math.round(o.total * 100),
         amount: o.total,
         status: effectivePaySt,
-        provider: "razorpay",
+        provider: o.paymentMethod === "counter" ? "counter" : "razorpay",
         merchantTransactionId: o.idempotencyKey ? `MT_${o.orderNumber}_${o.idempotencyKey.slice(0, 8)}` : undefined,
         createdAt: o.createdAt,
         items: (o.items || []).map((oi) => ({
@@ -305,12 +308,12 @@ export function PaymentsView() {
       const status: PaymentStatus = hasPending
         ? "PENDING"
         : allCancelled
-        ? "CANCELLED"
-        : hasFailed
-        ? "FAILED"
-        : hasRefunded
-        ? "REFUNDED"
-        : "PAID";
+          ? "CANCELLED"
+          : hasFailed
+            ? "FAILED"
+            : hasRefunded
+              ? "REFUNDED"
+              : "PAID";
 
       // Combine all items across all orders in this group
       const combinedItems: Array<LedgerItem & { orderNumber: string }> = [];
@@ -459,22 +462,37 @@ export function PaymentsView() {
 
   const handleUpdatePayment = async (orderId: string, status: PaymentStatus) => {
     try {
-      await updatePaymentStatus(orderId, status);
+      const nextPaymentMethod: PaymentMethod | undefined = status === "PAID" ? "counter" : undefined;
+      await updatePaymentStatus(orderId, status, nextPaymentMethod ? { paymentMethod: nextPaymentMethod } : undefined);
       setDbPayments((prev) =>
         prev.map((p) =>
-          p.orderId === orderId || p.orderNumber === orderId ? { ...p, status } : p
+          p.orderId === orderId || p.orderNumber === orderId
+            ? {
+                ...p,
+                status,
+                ...(nextPaymentMethod ? { paymentMethod: nextPaymentMethod, provider: "counter" } : {}),
+              }
+            : p
         )
       );
       try {
         await fetch("/api/payments", {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ orderId, status }),
+          body: JSON.stringify({
+            orderId,
+            status,
+            ...(nextPaymentMethod ? { paymentMethod: nextPaymentMethod } : {}),
+          }),
         });
       } catch {
         // non-blocking
       }
-      toast.success(`Payment status marked as ${status}`);
+      toast.success(
+        status === "PAID"
+          ? "Payment marked as PAID at Counter"
+          : `Payment status marked as ${status}`
+      );
       fetchPayments();
     } catch (err) {
       console.error(err);
@@ -484,13 +502,18 @@ export function PaymentsView() {
 
   const handleUpdateGroupPayment = async (orderIds: string[], status: PaymentStatus, tableNumber?: string) => {
     try {
+      const nextPaymentMethod: PaymentMethod | undefined = status === "PAID" ? "counter" : undefined;
       for (const id of orderIds) {
-        await updatePaymentStatus(id, status);
+        await updatePaymentStatus(id, status, nextPaymentMethod ? { paymentMethod: nextPaymentMethod } : undefined);
         try {
           await fetch("/api/payments", {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ orderId: id, status }),
+            body: JSON.stringify({
+              orderId: id,
+              status,
+              ...(nextPaymentMethod ? { paymentMethod: nextPaymentMethod } : {}),
+            }),
           });
         } catch {
           // non-blocking
@@ -499,14 +522,20 @@ export function PaymentsView() {
       setDbPayments((prev) =>
         prev.map((p) =>
           orderIds.includes(p.orderId) || orderIds.includes(p.orderNumber)
-            ? { ...p, status }
+            ? {
+                ...p,
+                status,
+                ...(nextPaymentMethod ? { paymentMethod: nextPaymentMethod, provider: "counter" } : {}),
+              }
             : p
         )
       );
       toast.success(
         orderIds.length > 1
-          ? `Settled combined tab for ${tableNumber || "Table"} (${orderIds.length} orders marked as ${status})`
-          : `Payment status marked as ${status}`
+          ? `Settled combined tab for ${tableNumber || "Table"} (${orderIds.length} orders marked as ${status === "PAID" ? "PAID at Counter" : status})`
+          : status === "PAID"
+            ? "Payment marked as PAID at Counter"
+            : `Payment status marked as ${status}`
       );
       fetchPayments();
     } catch (err) {
@@ -526,16 +555,7 @@ export function PaymentsView() {
 
       if (data?.status === "PAID") {
         if (orderId) {
-          updatePaymentStatus(orderId, "PAID");
-          try {
-            await fetch("/api/payments", {
-              method: "PATCH",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ orderId, status: "PAID" }),
-            });
-          } catch {
-            // non-blocking
-          }
+          updatePaymentStatus(orderId, "PAID", { localOnly: true });
         }
         setDbPayments((prev) =>
           prev.map((p) =>
@@ -645,11 +665,10 @@ export function PaymentsView() {
               key={preset.id}
               type="button"
               onClick={() => setDateFilter(preset.id)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                dateFilter === preset.id
-                  ? "bg-[#211D1A] text-[#FAF8F5] shadow-xs"
-                  : "bg-secondary/60 text-muted-foreground hover:text-foreground"
-              }`}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${dateFilter === preset.id
+                ? "bg-[#211D1A] text-[#FAF8F5] shadow-xs"
+                : "bg-secondary/60 text-muted-foreground hover:text-foreground"
+                }`}
             >
               {preset.label}
             </button>
@@ -694,26 +713,23 @@ export function PaymentsView() {
           <div className="flex rounded-xl border border-border bg-secondary/50 p-0.5 text-xs font-bold">
             <button
               onClick={() => setMethodFilter("all")}
-              className={`px-3 py-1.5 rounded-lg transition-all ${
-                methodFilter === "all" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground"
-              }`}
+              className={`px-3 py-1.5 rounded-lg transition-all ${methodFilter === "all" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground"
+                }`}
             >
               All Methods
             </button>
             <button
               onClick={() => setMethodFilter("upi_online")}
-              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1 ${
-                methodFilter === "upi_online" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground"
-              }`}
+              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1 ${methodFilter === "upi_online" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground"
+                }`}
             >
               <QrCode className="h-3 w-3 text-primary" />
               <span>Razorpay UPI</span>
             </button>
             <button
               onClick={() => setMethodFilter("counter")}
-              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1 ${
-                methodFilter === "counter" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground"
-              }`}
+              className={`px-3 py-1.5 rounded-lg transition-all flex items-center gap-1 ${methodFilter === "counter" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground"
+                }`}
             >
               <CreditCard className="h-3 w-3 text-stone-600" />
               <span>Counter (Cash/POS)</span>
@@ -862,9 +878,8 @@ export function PaymentsView() {
                       return (
                         <React.Fragment key={group.groupId}>
                           <tr
-                            className={`hover:bg-muted/30 transition-colors ${
-                              group.isGroup ? "bg-amber-500/5" : ""
-                            }`}
+                            className={`hover:bg-muted/30 transition-colors ${group.isGroup ? "bg-amber-500/5" : ""
+                              }`}
                           >
                             {/* Order Reference */}
                             <td className="py-3.5 px-4 align-top">
@@ -902,338 +917,337 @@ export function PaymentsView() {
                               </div>
                             </td>
 
-                        {/* Dining Table & Guest */}
-                        <td className="py-3.5 px-4 align-top">
-                          <div className="space-y-0.5">
-                            <span className="font-black text-foreground block text-xs">
-                              {group.tableNumber}
-                            </span>
-                            {group.customerName && (
-                              <span className="text-[11px] font-semibold text-muted-foreground block truncate max-w-[130px]">
-                                {group.customerName}
-                              </span>
-                            )}
-                            {group.customerPhone && (
-                              <span className="text-[10px] font-mono text-muted-foreground flex items-center gap-1">
-                                <Phone className="h-2.5 w-2.5" />
-                                <span>{group.customerPhone}</span>
-                              </span>
-                            )}
-                          </div>
-                        </td>
-
-                        {/* Items Ordered — Combined list with preview */}
-                        <td className="py-3.5 px-4 align-top">
-                          <div className="space-y-1 max-w-[240px] sm:max-w-[320px]">
-                            {group.combinedItems.length === 0 ? (
-                              <span className="text-[11px] text-muted-foreground italic">
-                                Standard ticket items
-                              </span>
-                            ) : (
-                              <div className="space-y-1">
-                                <div className="flex flex-wrap gap-1">
-                                  {group.combinedItems.slice(0, 3).map((item, idx) => (
-                                    <span
-                                      key={idx}
-                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-secondary text-[11px] font-medium text-foreground border border-border/40"
-                                      title={group.isGroup ? `From order ${item.orderNumber}` : undefined}
-                                    >
-                                      <span className="font-bold text-primary">{item.quantity}x</span>
-                                      <span className="truncate max-w-[110px]">{item.name}</span>
-                                      <span className="text-[10px] text-muted-foreground">
-                                        {formatCurrency(item.price * item.quantity)}
-                                      </span>
-                                    </span>
-                                  ))}
-                                </div>
-
-                                {group.combinedItems.length > 3 && (
-                                  <button
-                                    onClick={() => toggleExpand(group.groupId)}
-                                    className="text-[10px] font-bold text-primary hover:underline inline-flex items-center gap-1"
-                                  >
-                                    <span>
-                                      {isExpanded
-                                        ? "Hide items"
-                                        : `+${group.combinedItems.length - 3} more items`}
-                                    </span>
-                                    {isExpanded ? (
-                                      <ChevronUp className="h-3 w-3" />
-                                    ) : (
-                                      <ChevronDown className="h-3 w-3" />
-                                    )}
-                                  </button>
+                            {/* Dining Table & Guest */}
+                            <td className="py-3.5 px-4 align-top">
+                              <div className="space-y-0.5">
+                                <span className="font-black text-foreground block text-xs">
+                                  {group.tableNumber}
+                                </span>
+                                {group.customerName && (
+                                  <span className="text-[11px] font-semibold text-muted-foreground block truncate max-w-[130px]">
+                                    {group.customerName}
+                                  </span>
+                                )}
+                                {group.customerPhone && (
+                                  <span className="text-[10px] font-mono text-muted-foreground flex items-center gap-1">
+                                    <Phone className="h-2.5 w-2.5" />
+                                    <span>{group.customerPhone}</span>
+                                  </span>
                                 )}
                               </div>
-                            )}
+                            </td>
 
-                            {group.isGroup && (
-                              <div className="text-[10px] font-medium text-amber-700 flex items-center gap-1 pt-0.5">
-                                <Utensils className="h-2.5 w-2.5" />
-                                <span>
-                                  {group.combinedItems.reduce((acc, it) => acc + it.quantity, 0)} items total across {group.orderCount} tickets
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                        </td>
-
-                        {/* Payment Method */}
-                        <td className="py-3.5 px-4 align-top">
-                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-secondary font-semibold text-[11px]">
-                            {group.paymentMethod === "upi_online" ? (
-                              <>
-                                <QrCode className="h-3 w-3 text-primary" />
-                                <span>Razorpay UPI</span>
-                              </>
-                            ) : (
-                              <>
-                                <CreditCard className="h-3 w-3 text-stone-600" />
-                                <span>Counter Desk</span>
-                              </>
-                            )}
-                          </div>
-                        </td>
-
-                        {/* Total Amount */}
-                        <td className="py-3.5 px-4 align-top">
-                          <div className="space-y-0.5">
-                            <span className="font-black text-sm text-foreground block">
-                              {formatCurrency(group.totalAmount)}
-                            </span>
-                            {group.isGroup && (
-                              <span className="text-[10px] text-muted-foreground block">
-                                {group.orders.map((o) => formatCurrency(o.amount)).join(" + ")}
-                              </span>
-                            )}
-                          </div>
-                        </td>
-
-                        {/* Status */}
-                        <td className="py-3.5 px-4 align-top">
-                          <Badge
-                            variant={
-                              paySt === "PAID"
-                                ? "emerald"
-                                : paySt === "REFUNDED"
-                                ? "stone"
-                                : paySt === "FAILED" || paySt === "CANCELLED"
-                                ? "destructive"
-                                : "amber"
-                            }
-                            className="text-[10px] font-bold uppercase tracking-wider"
-                          >
-                            {paySt}
-                          </Badge>
-                        </td>
-
-                        {/* Desk Actions */}
-                        <td className="py-3.5 px-4 text-right align-top">
-                          <div className="flex items-center justify-end gap-1.5">
-                            {paySt === "CANCELLED" ? (
-                              <span className="text-[10px] font-semibold text-muted-foreground italic">
-                                Order Cancelled
-                              </span>
-                            ) : (
-                              <>
-                            {/* If Grouped Counter and pending: Settle all orders together */}
-                            {group.isGroup && paySt !== "PAID" && (
-                              <button
-                                onClick={() =>
-                                  handleUpdateGroupPayment(
-                                    group.orderIds,
-                                    "PAID",
-                                    group.tableNumber
-                                  )
-                                }
-                                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] shadow-sm flex items-center gap-1 transition-transform active:scale-95"
-                              >
-                                <CheckCircle2 className="h-3 w-3" />
-                                <span>
-                                  Mark All Paid ({group.orderCount} Orders)
-                                </span>
-                              </button>
-                            )}
-
-                            {/* Standalone pending: Settle single order */}
-                            {!group.isGroup && paySt !== "PAID" && (
-                              <button
-                                onClick={() =>
-                                  handleUpdatePayment(group.orderIds[0], "PAID")
-                                }
-                                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] shadow-2xs cursor-pointer"
-                              >
-                                Mark Paid
-                              </button>
-                            )}
-
-                            {/* Razorpay UPI pending: Provider status recheck */}
-                            {group.paymentMethod === "upi_online" &&
-                              paySt !== "PAID" && (
-                                <button
-                                  onClick={() =>
-                                    handleRecheckRazorpay(
-                                      group.merchantTransactionId,
-                                      group.orderIds[0]
-                                    )
-                                  }
-                                  disabled={
-                                    checkingTxnId === group.merchantTransactionId
-                                  }
-                                  className="px-2.5 py-1 rounded-lg border border-primary/40 bg-primary/10 hover:bg-primary/20 text-primary font-bold text-[10px] flex items-center gap-1 cursor-pointer"
-                                  title="Query Razorpay Status directly"
-                                >
-                                  <RefreshCw
-                                    className={`h-3 w-3 ${
-                                      checkingTxnId ===
-                                      group.merchantTransactionId
-                                        ? "animate-spin"
-                                        : ""
-                                    }`}
-                                  />
-                                  <span>Check Razorpay</span>
-                                </button>
-                              )}
-                              </>
-                            )}
-
-                            {/* Refund action if settled */}
-                            {paySt === "PAID" && (
-                              <button
-                                onClick={() =>
-                                  handleUpdateGroupPayment(
-                                    group.orderIds,
-                                    "REFUNDED",
-                                    group.tableNumber
-                                  )
-                                }
-                                className="px-2 py-1 rounded-lg border border-border text-stone-600 hover:bg-muted font-bold text-[10px]"
-                              >
-                                Refund
-                              </button>
-                            )}
-
-                            {/* Expand toggle */}
-                            <button
-                              onClick={() => toggleExpand(group.groupId)}
-                              className="p-1 rounded-lg hover:bg-muted text-muted-foreground"
-                              title={isExpanded ? "Collapse Details" : "View Full Item Breakdown"}
-                            >
-                              {isExpanded ? (
-                                <ChevronUp className="h-3.5 w-3.5" />
-                              ) : (
-                                <ChevronDown className="h-3.5 w-3.5" />
-                              )}
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-
-                      {/* Expandable Full Item & Ticket Breakdown */}
-                      {isExpanded && (
-                        <tr className="bg-muted/20 border-b border-border/60">
-                          <td colSpan={7} className="p-4">
-                            <div className="rounded-xl border border-border/80 bg-card p-4 space-y-3 shadow-2xs">
-                              <div className="flex items-center justify-between">
-                                <div className="flex items-center gap-2">
-                                  <Receipt className="h-4 w-4 text-primary" />
-                                  <span className="font-bold text-xs uppercase tracking-wider text-foreground">
-                                    {group.isGroup
-                                      ? `Item Breakdown Across ${group.orderCount} Combined Order Tickets`
-                                      : `Itemized Order Details (${group.orderNumbers[0]})`}
+                            {/* Items Ordered — Combined list with preview */}
+                            <td className="py-3.5 px-4 align-top">
+                              <div className="space-y-1 max-w-[240px] sm:max-w-[320px]">
+                                {group.combinedItems.length === 0 ? (
+                                  <span className="text-[11px] text-muted-foreground italic">
+                                    Standard ticket items
                                   </span>
-                                </div>
-                                <span className="font-mono font-bold text-xs text-primary">
-                                  Total: {formatCurrency(group.totalAmount)}
-                                </span>
-                              </div>
-
-                              {/* Per Ticket Breakdown if grouped */}
-                              {group.isGroup ? (
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-                                  {group.orders.map((subOrder) => (
-                                    <div
-                                      key={subOrder.orderId}
-                                      className="rounded-lg border border-border/70 bg-background/80 p-3 space-y-2"
-                                    >
-                                      <div className="flex items-center justify-between border-b border-border/50 pb-1.5 text-xs">
-                                        <div className="flex items-center gap-1.5">
-                                          <span className="font-mono font-bold text-foreground">
-                                            {subOrder.orderNumber}
-                                          </span>
+                                ) : (
+                                  <div className="space-y-1">
+                                    <div className="flex flex-wrap gap-1">
+                                      {group.combinedItems.slice(0, 3).map((item, idx) => (
+                                        <span
+                                          key={idx}
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-secondary text-[11px] font-medium text-foreground border border-border/40"
+                                          title={group.isGroup ? `From order ${item.orderNumber}` : undefined}
+                                        >
+                                          <span className="font-bold text-primary">{item.quantity}x</span>
+                                          <span className="truncate max-w-[110px]">{item.name}</span>
                                           <span className="text-[10px] text-muted-foreground">
-                                            {new Date(
-                                              subOrder.createdAt
-                                            ).toLocaleTimeString([], {
-                                              hour: "2-digit",
-                                              minute: "2-digit",
-                                            })}
+                                            {formatCurrency(item.price * item.quantity)}
                                           </span>
-                                        </div>
-                                        <span className="font-bold text-foreground">
-                                          {formatCurrency(subOrder.amount)}
                                         </span>
-                                      </div>
-
-                                      <div className="space-y-1">
-                                        {subOrder.items.map((it, iIdx) => (
-                                          <div
-                                            key={iIdx}
-                                            className="flex items-center justify-between text-xs py-0.5"
-                                          >
-                                            <div className="flex items-center gap-1.5">
-                                              <span className="font-bold text-primary text-[11px]">
-                                                {it.quantity}x
-                                              </span>
-                                              <span className="font-medium text-foreground">
-                                                {it.name}
-                                              </span>
-                                            </div>
-                                            <span className="text-muted-foreground text-[11px]">
-                                              {formatCurrency(
-                                                it.price * it.quantity
-                                              )}
-                                            </span>
-                                          </div>
-                                        ))}
-                                      </div>
+                                      ))}
                                     </div>
-                                  ))}
-                                </div>
-                              ) : (
-                                <div className="space-y-1.5 pt-1">
-                                  {group.combinedItems.map((it, iIdx) => (
-                                    <div
-                                      key={iIdx}
-                                      className="flex items-center justify-between text-xs py-1 border-b border-border/30 last:border-0"
-                                    >
-                                      <div className="flex items-center gap-2">
-                                        <span className="font-bold text-primary">
-                                          {it.quantity}x
+
+                                    {group.combinedItems.length > 3 && (
+                                      <button
+                                        onClick={() => toggleExpand(group.groupId)}
+                                        className="text-[10px] font-bold text-primary hover:underline inline-flex items-center gap-1"
+                                      >
+                                        <span>
+                                          {isExpanded
+                                            ? "Hide items"
+                                            : `+${group.combinedItems.length - 3} more items`}
                                         </span>
-                                        <span className="font-medium text-foreground">
-                                          {it.name}
-                                        </span>
-                                        {it.specialInstructions && (
-                                          <span className="text-[10px] text-muted-foreground italic">
-                                            ({it.specialInstructions})
-                                          </span>
+                                        {isExpanded ? (
+                                          <ChevronUp className="h-3 w-3" />
+                                        ) : (
+                                          <ChevronDown className="h-3 w-3" />
                                         )}
-                                      </div>
-                                      <span className="font-mono font-semibold text-foreground">
-                                        {formatCurrency(it.price * it.quantity)}
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+
+                                {group.isGroup && (
+                                  <div className="text-[10px] font-medium text-amber-700 flex items-center gap-1 pt-0.5">
+                                    <Utensils className="h-2.5 w-2.5" />
+                                    <span>
+                                      {group.combinedItems.reduce((acc, it) => acc + it.quantity, 0)} items total across {group.orderCount} tickets
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+
+                            {/* Payment Method */}
+                            <td className="py-3.5 px-4 align-top">
+                              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-secondary font-semibold text-[11px]">
+                                {group.paymentMethod === "upi_online" ? (
+                                  <>
+                                    <QrCode className="h-3 w-3 text-primary" />
+                                    <span>Razorpay UPI</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <CreditCard className="h-3 w-3 text-stone-600" />
+                                    <span>Counter Desk</span>
+                                  </>
+                                )}
+                              </div>
+                            </td>
+
+                            {/* Total Amount */}
+                            <td className="py-3.5 px-4 align-top">
+                              <div className="space-y-0.5">
+                                <span className="font-black text-sm text-foreground block">
+                                  {formatCurrency(group.totalAmount)}
+                                </span>
+                                {group.isGroup && (
+                                  <span className="text-[10px] text-muted-foreground block">
+                                    {group.orders.map((o) => formatCurrency(o.amount)).join(" + ")}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+
+                            {/* Status */}
+                            <td className="py-3.5 px-4 align-top">
+                              <Badge
+                                variant={
+                                  paySt === "PAID"
+                                    ? "emerald"
+                                    : paySt === "REFUNDED"
+                                      ? "stone"
+                                      : paySt === "FAILED" || paySt === "CANCELLED"
+                                        ? "destructive"
+                                        : "amber"
+                                }
+                                className="text-[10px] font-bold uppercase tracking-wider"
+                              >
+                                {paySt}
+                              </Badge>
+                            </td>
+
+                            {/* Desk Actions */}
+                            <td className="py-3.5 px-4 text-right align-top">
+                              <div className="flex items-center justify-end gap-1.5">
+                                {paySt === "CANCELLED" ? (
+                                  <span className="text-[10px] font-semibold text-muted-foreground italic">
+                                    Order Cancelled
+                                  </span>
+                                ) : (
+                                  <>
+                                    {/* If Grouped Counter and pending: Settle all orders together */}
+                                    {group.isGroup && paySt !== "PAID" && (
+                                      <button
+                                        onClick={() =>
+                                          handleUpdateGroupPayment(
+                                            group.orderIds,
+                                            "PAID",
+                                            group.tableNumber
+                                          )
+                                        }
+                                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] shadow-sm flex items-center gap-1 transition-transform active:scale-95"
+                                      >
+                                        <CheckCircle2 className="h-3 w-3" />
+                                        <span>
+                                          Mark All Paid ({group.orderCount} Orders)
+                                        </span>
+                                      </button>
+                                    )}
+
+                                    {/* Standalone pending: Settle single order */}
+                                    {!group.isGroup && paySt !== "PAID" && (
+                                      <button
+                                        onClick={() =>
+                                          handleUpdatePayment(group.orderIds[0], "PAID")
+                                        }
+                                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] shadow-2xs cursor-pointer"
+                                      >
+                                        Mark Paid
+                                      </button>
+                                    )}
+
+                                    {/* Razorpay UPI pending: Provider status recheck */}
+                                    {group.paymentMethod === "upi_online" &&
+                                      paySt !== "PAID" && (
+                                        <button
+                                          onClick={() =>
+                                            handleRecheckRazorpay(
+                                              group.merchantTransactionId,
+                                              group.orderIds[0]
+                                            )
+                                          }
+                                          disabled={
+                                            checkingTxnId === group.merchantTransactionId
+                                          }
+                                          className="px-2.5 py-1 rounded-lg border border-primary/40 bg-primary/10 hover:bg-primary/20 text-primary font-bold text-[10px] flex items-center gap-1 cursor-pointer"
+                                          title="Query Razorpay Status directly"
+                                        >
+                                          <RefreshCw
+                                            className={`h-3 w-3 ${checkingTxnId ===
+                                              group.merchantTransactionId
+                                              ? "animate-spin"
+                                              : ""
+                                              }`}
+                                          />
+                                          <span>Check Razorpay</span>
+                                        </button>
+                                      )}
+                                  </>
+                                )}
+
+                                {/* Refund action if settled */}
+                                {paySt === "PAID" && (
+                                  <button
+                                    onClick={() =>
+                                      handleUpdateGroupPayment(
+                                        group.orderIds,
+                                        "REFUNDED",
+                                        group.tableNumber
+                                      )
+                                    }
+                                    className="px-2 py-1 rounded-lg border border-border text-stone-600 hover:bg-muted font-bold text-[10px]"
+                                  >
+                                    Refund
+                                  </button>
+                                )}
+
+                                {/* Expand toggle */}
+                                <button
+                                  onClick={() => toggleExpand(group.groupId)}
+                                  className="p-1 rounded-lg hover:bg-muted text-muted-foreground"
+                                  title={isExpanded ? "Collapse Details" : "View Full Item Breakdown"}
+                                >
+                                  {isExpanded ? (
+                                    <ChevronUp className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <ChevronDown className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+
+                          {/* Expandable Full Item & Ticket Breakdown */}
+                          {isExpanded && (
+                            <tr className="bg-muted/20 border-b border-border/60">
+                              <td colSpan={7} className="p-4">
+                                <div className="rounded-xl border border-border/80 bg-card p-4 space-y-3 shadow-2xs">
+                                  <div className="flex items-center justify-between">
+                                    <div className="flex items-center gap-2">
+                                      <Receipt className="h-4 w-4 text-primary" />
+                                      <span className="font-bold text-xs uppercase tracking-wider text-foreground">
+                                        {group.isGroup
+                                          ? `Item Breakdown Across ${group.orderCount} Combined Order Tickets`
+                                          : `Itemized Order Details (${group.orderNumbers[0]})`}
                                       </span>
                                     </div>
-                                  ))}
+                                    <span className="font-mono font-bold text-xs text-primary">
+                                      Total: {formatCurrency(group.totalAmount)}
+                                    </span>
+                                  </div>
+
+                                  {/* Per Ticket Breakdown if grouped */}
+                                  {group.isGroup ? (
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                                      {group.orders.map((subOrder) => (
+                                        <div
+                                          key={subOrder.orderId}
+                                          className="rounded-lg border border-border/70 bg-background/80 p-3 space-y-2"
+                                        >
+                                          <div className="flex items-center justify-between border-b border-border/50 pb-1.5 text-xs">
+                                            <div className="flex items-center gap-1.5">
+                                              <span className="font-mono font-bold text-foreground">
+                                                {subOrder.orderNumber}
+                                              </span>
+                                              <span className="text-[10px] text-muted-foreground">
+                                                {new Date(
+                                                  subOrder.createdAt
+                                                ).toLocaleTimeString([], {
+                                                  hour: "2-digit",
+                                                  minute: "2-digit",
+                                                })}
+                                              </span>
+                                            </div>
+                                            <span className="font-bold text-foreground">
+                                              {formatCurrency(subOrder.amount)}
+                                            </span>
+                                          </div>
+
+                                          <div className="space-y-1">
+                                            {subOrder.items.map((it, iIdx) => (
+                                              <div
+                                                key={iIdx}
+                                                className="flex items-center justify-between text-xs py-0.5"
+                                              >
+                                                <div className="flex items-center gap-1.5">
+                                                  <span className="font-bold text-primary text-[11px]">
+                                                    {it.quantity}x
+                                                  </span>
+                                                  <span className="font-medium text-foreground">
+                                                    {it.name}
+                                                  </span>
+                                                </div>
+                                                <span className="text-muted-foreground text-[11px]">
+                                                  {formatCurrency(
+                                                    it.price * it.quantity
+                                                  )}
+                                                </span>
+                                              </div>
+                                            ))}
+                                          </div>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    <div className="space-y-1.5 pt-1">
+                                      {group.combinedItems.map((it, iIdx) => (
+                                        <div
+                                          key={iIdx}
+                                          className="flex items-center justify-between text-xs py-1 border-b border-border/30 last:border-0"
+                                        >
+                                          <div className="flex items-center gap-2">
+                                            <span className="font-bold text-primary">
+                                              {it.quantity}x
+                                            </span>
+                                            <span className="font-medium text-foreground">
+                                              {it.name}
+                                            </span>
+                                            {it.specialInstructions && (
+                                              <span className="text-[10px] text-muted-foreground italic">
+                                                ({it.specialInstructions})
+                                              </span>
+                                            )}
+                                          </div>
+                                          <span className="font-mono font-semibold text-foreground">
+                                            {formatCurrency(it.price * it.quantity)}
+                                          </span>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
                                 </div>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      )}
-                    </React.Fragment>
-                  );
-                })}
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
                   </React.Fragment>
                 ))
               )}

@@ -97,7 +97,7 @@ export default function OrderTrackingPage() {
             prev ? { ...prev, paymentStatus: "PAID" } : { ...order, paymentStatus: "PAID" }
           );
           if (!isAutoPoll) {
-            toast.success("Payment verified successfully via Razorpay!");
+            toast.success("UPI payment verified successfully!");
           }
         } else if (data?.status === "FAILED") {
           updatePaymentStatus(order.id, "FAILED", { localOnly: true });
@@ -360,8 +360,8 @@ export default function OrderTrackingPage() {
                   <CreditCard className="h-4 w-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-black text-foreground">Razorpay Online Payment</h3>
-                  <p className="text-[11px] text-muted-foreground">UPI (GPay, Paytm, Any UPI), Cards, NetBanking</p>
+                  <h3 className="text-sm font-black text-foreground">Pay Online via UPI</h3>
+                  <p className="text-[11px] text-muted-foreground">UPI (GPay, Paytm, PhonePe, Any UPI)</p>
                 </div>
               </div>
               <Badge variant="amber" className="animate-pulse font-bold text-xs">
@@ -380,7 +380,7 @@ export default function OrderTrackingPage() {
                 <div className="flex items-start gap-2">
                   <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
                   <span>
-                    Your current browser may not support Razorpay UPI redirects. Open in{" "}
+                    Your current browser may not support UPI app redirects. Open in{" "}
                     <strong>{compatReport.os === "android" ? "Chrome" : compatReport.os === "ios" ? "Safari" : "a recommended browser"}</strong>{" "}
                     to complete online payment.
                   </span>
@@ -420,8 +420,8 @@ export default function OrderTrackingPage() {
                       : isVerifyingPayment
                       ? "Processing..."
                       : paymentStatus === "FAILED"
-                      ? `Retry Razorpay (${formatCurrency(order.total)})`
-                      : `Pay with Razorpay (${formatCurrency(order.total)})`}
+                      ? `Retry UPI Payment (${formatCurrency(order.total)})`
+                      : `Pay Online via UPI (${formatCurrency(order.total)})`}
                   </span>
                 </button>
               </div>

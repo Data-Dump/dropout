@@ -2,9 +2,15 @@
 
 import React, { useState, useMemo } from "react";
 import { useRestaurant } from "@/lib/store/restaurant-store";
-import { MenuItem } from "@/types";
+import { MenuItem, Order } from "@/types";
 import { MOCK_MENU_ITEMS } from "@/lib/data/mock-menu";
-import { formatCurrency, normalizeOrderStatus, normalizePaymentStatus } from "@/lib/utils";
+import { formatCurrency, getIstDateKey, normalizeOrderStatus, normalizePaymentStatus } from "@/lib/utils";
+import {
+  OrderDatePreset,
+  getOrderDateRangeForPreset,
+  filterOrdersByIstDateRange,
+  groupOrdersByIstDate,
+} from "@/lib/order-history-dates";
 import { Badge } from "@/components/ui/badge";
 import { DietBadge } from "@/components/ui/diet-badge";
 import {
@@ -23,6 +29,8 @@ import {
   Bell,
   Volume2,
   VolumeX,
+  Calendar,
+  X,
 } from "lucide-react";
 import { unlockAudioContext, playNewOrderChime, stopNewOrderChime } from "@/lib/audio";
 import { toast } from "sonner";
@@ -76,6 +84,8 @@ export function LiveOrdersView() {
   } = useRestaurant();
   const isSuperAdmin = adminRole === "superadmin";
   const [tabFilter, setTabFilter] = useState<"active" | "completed" | "all">("active");
+  const [dateFilter, setDateFilter] = useState<OrderDatePreset>("all");
+  const [selectedDate, setSelectedDate] = useState<string>(() => getIstDateKey());
   const [searchQuery, setSearchQuery] = useState("");
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [isRinging, setIsRinging] = useState(false);
@@ -96,8 +106,13 @@ export function LiveOrdersView() {
     toast.info("Audio alert silenced");
   };
 
+  const activeDateRange = useMemo(
+    () => getOrderDateRangeForPreset(dateFilter, selectedDate),
+    [dateFilter, selectedDate]
+  );
+
   const filteredOrders = useMemo(() => {
-    return orders.filter((o) => {
+    const tabAndSearchFiltered = orders.filter((o) => {
       const st = normalizeOrderStatus(o.status);
 
       // Filter by tab
@@ -118,7 +133,18 @@ export function LiveOrdersView() {
       }
       return true;
     });
-  }, [orders, tabFilter, searchQuery]);
+
+    if (tabFilter === "completed" || tabFilter === "all") {
+      return filterOrdersByIstDateRange(tabAndSearchFiltered, activeDateRange);
+    }
+
+    return tabAndSearchFiltered;
+  }, [orders, tabFilter, searchQuery, activeDateRange]);
+
+  const dateSections = useMemo(() => {
+    if (tabFilter !== "completed" && tabFilter !== "all") return [];
+    return groupOrdersByIstDate(filteredOrders);
+  }, [filteredOrders, tabFilter]);
 
   const activeCount = useMemo(() => {
     return orders.filter((o) => {
@@ -281,6 +307,73 @@ export function LiveOrdersView() {
         </div>
       </div>
 
+      {/* Date-Wise Sorting & Quick Filter Bar (Completed History & All Orders) */}
+      {(tabFilter === "completed" || tabFilter === "all") && (
+        <div className="rounded-2xl border border-border/80 bg-card p-3 sm:p-3.5 shadow-xs flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground mr-1">
+              <Calendar className="h-3.5 w-3.5 text-primary" />
+              <span>Date:</span>
+            </span>
+            {(
+              [
+                { id: "all", label: "All Dates" },
+                { id: "today", label: "Today" },
+                { id: "yesterday", label: "Yesterday" },
+                { id: "week", label: "Last 7 Days" },
+              ] as const
+            ).map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => setDateFilter(preset.id)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  dateFilter === preset.id
+                    ? "bg-[#211D1A] text-[#FAF8F5] shadow-xs"
+                    : "bg-secondary/60 text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5">
+              <input
+                type="date"
+                aria-label="Filter order history by specific date"
+                value={dateFilter === "custom" ? selectedDate : ""}
+                max={getIstDateKey()}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val) {
+                    setSelectedDate(val);
+                    setDateFilter("custom");
+                  } else {
+                    setDateFilter("all");
+                  }
+                }}
+                className="rounded-xl border border-input bg-background px-2.5 py-1.5 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-primary"
+              />
+              {dateFilter === "custom" && (
+                <button
+                  type="button"
+                  onClick={() => setDateFilter("all")}
+                  className="p-1.5 rounded-xl border border-border text-muted-foreground hover:text-foreground"
+                  title="Clear date filter"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+            <span className="text-[11px] font-semibold text-muted-foreground">
+              {filteredOrders.length} {filteredOrders.length === 1 ? "order" : "orders"} • {activeDateRange.label}
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Orders Grid */}
       {filteredOrders.length === 0 ? (
         <div className="rounded-3xl border border-dashed border-border/80 bg-card/60 p-12 text-center space-y-3">
@@ -294,9 +387,8 @@ export function LiveOrdersView() {
               : "No orders match your filter criteria."}
           </p>
         </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5">
-          {filteredOrders.map((ord) => {
+      ) : (() => {
+          const renderOrderCard = (ord: Order) => {
             const st = normalizeOrderStatus(ord.status);
             const paySt = normalizePaymentStatus(ord.paymentStatus);
             const isPaid = paySt === "PAID";
@@ -547,9 +639,50 @@ export function LiveOrdersView() {
                 </div>
               </div>
             );
-          })}
-        </div>
-      )}
+          };
+
+          if (tabFilter === "completed" || tabFilter === "all") {
+            return (
+              <div className="space-y-6">
+                {dateSections.map((section) => (
+                  <section key={section.dateKey} className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-secondary/50 border border-border/70">
+                      <div className="flex items-center gap-2">
+                        <Calendar className="h-4 w-4 text-primary" />
+                        <h3 className="text-sm font-black text-foreground tracking-tight">
+                          {section.label}
+                        </h3>
+                        <Badge variant="stone" className="font-mono text-[11px] font-bold">
+                          {section.orders.length} {section.orders.length === 1 ? "order" : "orders"}
+                        </Badge>
+                      </div>
+                      <div className="flex items-center gap-3 text-xs font-bold">
+                        <span className="text-emerald-700">
+                          Paid: {formatCurrency(section.paidAmount)}
+                        </span>
+                        {section.totalAmount !== section.paidAmount && (
+                          <span className="text-muted-foreground">
+                            Total: {formatCurrency(section.totalAmount)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5">
+                      {section.orders.map(renderOrderCard)}
+                    </div>
+                  </section>
+                ))}
+              </div>
+            );
+          }
+
+          return (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5">
+              {filteredOrders.map(renderOrderCard)}
+            </div>
+          );
+        })()}
     </div>
   );
 }

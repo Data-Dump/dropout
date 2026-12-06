@@ -745,7 +745,7 @@ export async function GET(req: NextRequest) {
         ? query.eq("id", singleOrderId).limit(1)
         : query.eq("order_number", singleOrderId).limit(1);
     } else {
-      query = query.limit(100);
+      query = query.limit(250);
     }
 
     const { data: ordersData, error: ordersError } = await query;

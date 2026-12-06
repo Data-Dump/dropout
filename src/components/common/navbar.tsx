@@ -6,14 +6,15 @@ import Image from "next/image";
 import { useRestaurant } from "@/lib/store/restaurant-store";
 import { TableSelectorModal } from "./table-selector-modal";
 import { FeedbackModal } from "./feedback-modal";
-import { ShoppingBag, MapPin, MessageSquareHeart } from "lucide-react";
+import { ShoppingBag, MapPin, MessageSquareHeart, Package } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface NavbarProps {
   onOpenCart?: () => void;
+  mode?: "dine_in" | "takeaway";
 }
 
-export function Navbar({ onOpenCart }: NavbarProps) {
+export function Navbar({ onOpenCart, mode = "dine_in" }: NavbarProps) {
   const { selectedTable, cartCount } = useRestaurant();
   const [tableModalOpen, setTableModalOpen] = useState(false);
   const [feedbackModalOpen, setFeedbackModalOpen] = useState(false);
@@ -53,20 +54,31 @@ export function Navbar({ onOpenCart }: NavbarProps) {
               <span>Feedback</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setTableModalOpen(true)}
-              className={cn(
-                "flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all",
-                selectedTable
-                  ? "bg-primary/10 border-primary/30 text-primary hover:bg-primary/20"
-                  : "bg-muted/70 border-border text-muted-foreground hover:bg-muted"
-              )}
-            >
-              <MapPin className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{selectedTable || "Select Table"}</span>
-              <span className="sm:hidden">{selectedTable ? selectedTable.replace("Table ", "T") : "Table"}</span>
-            </button>
+            {mode === "takeaway" ? (
+              <Link
+                href="/"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold border bg-emerald-500/10 border-emerald-500/30 text-emerald-700 hover:bg-emerald-500/20 transition-all"
+                title="Takeaway Mode (Tap to switch to Dine-In)"
+              >
+                <Package className="h-3.5 w-3.5" />
+                <span>Takeaway</span>
+              </Link>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setTableModalOpen(true)}
+                className={cn(
+                  "flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all",
+                  selectedTable
+                    ? "bg-primary/10 border-primary/30 text-primary hover:bg-primary/20"
+                    : "bg-muted/70 border-border text-muted-foreground hover:bg-muted"
+                )}
+              >
+                <MapPin className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{selectedTable || "Select Table"}</span>
+                <span className="sm:hidden">{selectedTable ? selectedTable.replace("Table ", "T") : "Table"}</span>
+              </button>
+            )}
 
             {onOpenCart && (
               <button

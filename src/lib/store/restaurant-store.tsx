@@ -66,11 +66,13 @@ interface RestaurantContextType {
     quantity?: number,
     selectedAddOns?: AddOnOption[],
     specialInstructions?: string,
-    selectedVariant?: MenuItemVariant
+    selectedVariant?: MenuItemVariant,
+    isParcel?: boolean
   ) => void;
   removeFromCart: (cartItemId: string) => void;
   updateQuantity: (cartItemId: string, quantity: number) => void;
   toggleCartItemParcel: (cartItemId: string) => void;
+  setAllCartItemsParcel: (enabled: boolean) => void;
   clearCart: () => void;
   cartCount: number;
   cartSubtotal: number;
@@ -866,11 +868,13 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     qtyToAdd = 1,
     selectedAddOns: AddOnOption[] = [],
     specialInstructions?: string,
-    selectedVariant?: MenuItemVariant
+    selectedVariant?: MenuItemVariant,
+    isParcel?: boolean
   ) => {
     const basePrice = selectedVariant ? selectedVariant.price : item.price;
     const addOnsTotal = selectedAddOns.reduce((sum, a) => sum + a.price, 0);
     const unitPrice = basePrice + addOnsTotal;
+    const effectiveParcel = Boolean(isParcel);
 
     const variantKey = selectedVariant ? selectedVariant.id : "none";
     const addOnsKey = selectedAddOns
@@ -891,13 +895,17 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
           c.menuItem.id === item.id &&
           cVariantKey === variantKey &&
           cAddOnsKey === addOnsKey &&
-          cInstructionsKey === instructionsKey
+          cInstructionsKey === instructionsKey &&
+          Boolean(c.isParcel) === effectiveParcel
         );
       });
 
       if (existingIndex > -1) {
         const updated = [...prevCart];
-        updated[existingIndex].quantity += qtyToAdd;
+        updated[existingIndex] = {
+          ...updated[existingIndex],
+          quantity: updated[existingIndex].quantity + qtyToAdd,
+        };
         return updated;
       }
 
@@ -911,6 +919,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
           selectedAddOns: selectedAddOns.length > 0 ? selectedAddOns : undefined,
           specialInstructions: specialInstructions?.trim() || undefined,
           unitPrice,
+          isParcel: effectiveParcel || undefined,
         },
       ];
     });
@@ -942,6 +951,14 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
         item.id === cartItemId ? { ...item, isParcel: !item.isParcel } : item
       )
     );
+  };
+
+  const setAllCartItemsParcel = (enabled: boolean) => {
+    setCart((prev) => {
+      const needsChange = prev.some((item) => Boolean(item.isParcel) !== enabled);
+      if (!needsChange) return prev;
+      return prev.map((item) => ({ ...item, isParcel: enabled || undefined }));
+    });
   };
 
   // Cart calculations
@@ -1734,6 +1751,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
         removeFromCart,
         updateQuantity,
         toggleCartItemParcel,
+        setAllCartItemsParcel,
         clearCart,
         cartCount,
         cartSubtotal,

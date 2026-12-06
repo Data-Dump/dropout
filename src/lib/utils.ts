@@ -47,7 +47,13 @@ export const DROPOUT_TABLES = [
   "Table 10",
 ] as const;
 
+export const TAKEAWAY_TABLE = "Takeaway" as const;
+
 export type TableNumber = string;
+
+export function isTakeawayTable(table?: string | null): boolean {
+  return (table || "").trim().toLowerCase() === "takeaway";
+}
 
 export function normalizeTableNumber(rawTable: string | null | undefined): TableNumber | null {
   if (!rawTable) return null;

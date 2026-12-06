@@ -8,7 +8,7 @@ import { Navbar } from "@/components/common/navbar";
 import { Footer } from "@/components/common/footer";
 import { DietBadge } from "@/components/ui/diet-badge";
 import { Badge } from "@/components/ui/badge";
-import { formatCurrency, normalizePaymentStatus } from "@/lib/utils";
+import { formatCurrency, isTakeawayTable, normalizePaymentStatus } from "@/lib/utils";
 import { Order } from "@/types";
 import { initiateRazorpayPayment } from "@/lib/payments/razorpay-client";
 import {
@@ -231,6 +231,7 @@ export default function OrderTrackingPage() {
     );
   }
 
+  const isTakeaway = isTakeawayTable(order.tableNumber);
   const tableSlug = order.tableNumber.toLowerCase().replace(/\s+/g, "");
   const paymentStatus = normalizePaymentStatus(order.paymentStatus);
   const isPaid = paymentStatus === "PAID";
@@ -238,17 +239,17 @@ export default function OrderTrackingPage() {
 
   return (
     <div className="min-h-screen bg-background flex flex-col">
-      <Navbar />
+      <Navbar mode={isTakeaway ? "takeaway" : "dine_in"} />
 
       <main className="container max-w-lg mx-auto px-4 py-6 sm:py-8 space-y-5 flex-1">
         {/* Navigation Bar */}
         <div className="flex items-center justify-between">
           <Link
-            href={`/table/${tableSlug}`}
+            href={isTakeaway ? "/takeaway" : `/table/${tableSlug}`}
             className="inline-flex items-center gap-1.5 text-xs font-bold text-muted-foreground hover:text-foreground transition-colors"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Order more for {order.tableNumber}</span>
+            <span>{isTakeaway ? "Order more Takeaway" : `Order more for ${order.tableNumber}`}</span>
           </Link>
 
           <button
@@ -276,7 +277,7 @@ export default function OrderTrackingPage() {
 
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white text-foreground font-black text-xs shadow-xs border border-emerald-200/80">
             <MapPin className="h-3.5 w-3.5 text-primary" />
-            <span>Dining At {order.tableNumber}</span>
+            <span>{isTakeaway ? "Takeaway Order (Self-Pickup)" : `Dining At ${order.tableNumber}`}</span>
           </div>
 
           <p className="text-xs text-muted-foreground max-w-xs mx-auto pt-1">
@@ -317,7 +318,7 @@ export default function OrderTrackingPage() {
                 </div>
                 <div>
                   <span className="text-[10px] font-black uppercase tracking-wider text-amber-800 dark:text-amber-300 block">
-                    Dining Token
+                    {isTakeaway ? "Takeaway Pickup Token" : "Dining Token"}
                   </span>
                   <h3 className="text-xl font-black text-amber-950 dark:text-amber-100">
                     Token #{order.orderNumber}

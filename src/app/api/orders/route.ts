@@ -5,6 +5,8 @@ import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 import { sanitizeText, sanitizePhone, safeServerError, isValidUuid, escapeLikePattern } from "@/lib/security/sanitize";
 import {
   normalizeTableNumber,
+  TAKEAWAY_TABLE,
+  isTakeawayTable,
   normalizeOrderStatus,
   normalizePaymentStatus,
   paiseToRupees,
@@ -110,9 +112,10 @@ export async function POST(req: NextRequest) {
 
     const idempotencyKey = (headerIdempotency || body.idempotencyKey || "").trim();
 
-    // 1. Strict table validation against active tables
+    // 1. Strict table validation against active tables (or Takeaway order)
     const rawTableStr = sanitizeText(body.tableNumber, 40);
-    let normalizedTable = normalizeTableNumber(rawTableStr);
+    const isTakeaway = isTakeawayTable(rawTableStr);
+    let normalizedTable = isTakeaway ? TAKEAWAY_TABLE : normalizeTableNumber(rawTableStr);
 
     const supabaseAdmin = getSupabaseAdminClient();
     if (supabaseAdmin) {
@@ -132,7 +135,7 @@ export async function POST(req: NextRequest) {
         );
       }
     }
-    if (supabaseAdmin) {
+    if (supabaseAdmin && !isTakeaway) {
       const lookupName = normalizedTable || rawTableStr;
       if (!lookupName) {
         return NextResponse.json(
@@ -460,7 +463,7 @@ export async function POST(req: NextRequest) {
       const dbCatName = Array.isArray(dbItem?.category)
         ? dbItem?.category[0]?.name
         : dbItem?.category?.name;
-      const isParcel = Boolean(rawItem.isParcel);
+      const isParcel = Boolean(rawItem.isParcel) || isTakeaway;
       const parcelChargePaisePerUnit = isParcel
         ? getItemParcelChargePaise(itemName, dbCatName || mockItem?.categoryName, mockItem?.categoryId)
         : 0;
@@ -649,7 +652,7 @@ export async function POST(req: NextRequest) {
               payment_method: paymentMethod,
               amount_paise: totalPaise,
               status: "PENDING",
-              provider: "razorpay",
+              provider: paymentMethod === "counter" ? "counter" : "razorpay",
             });
 
             if (tableId) {

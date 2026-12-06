@@ -11,7 +11,7 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { formatCurrency, getItemParcelChargeRupees } from "@/lib/utils";
+import { formatCurrency, getItemParcelChargeRupees, TAKEAWAY_TABLE } from "@/lib/utils";
 import { useRestaurant } from "@/lib/store/restaurant-store";
 import { PaymentMethod } from "@/types";
 import { initiateRazorpayPayment } from "@/lib/payments/razorpay-client";
@@ -31,15 +31,17 @@ import {
   Receipt,
   Ticket,
   AlertTriangle,
+  Package,
 } from "lucide-react";
 import { toast } from "sonner";
 
 interface CheckoutModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  isTakeaway?: boolean;
 }
 
-export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
+export function CheckoutModal({ open, onOpenChange, isTakeaway = false }: CheckoutModalProps) {
   const router = useRouter();
   const {
     selectedTable,
@@ -62,6 +64,7 @@ export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
 
   const { report: compatReport, refresh: refreshCompat } = useBrowserCompatibility();
   const isOnlinePaymentCompatible = compatReport ? compatReport.isCompatible : true;
+  const effectiveTable = isTakeaway ? TAKEAWAY_TABLE : selectedTable;
 
   useEffect(() => {
     if (compatReport && !compatReport.isCompatible && paymentMethod === "upi_online") {
@@ -83,7 +86,7 @@ export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
         return;
       }
     }
-    if (!selectedTable) {
+    if (!effectiveTable) {
       toast.error("Please select a dining table before placing your order.");
       return;
     }
@@ -109,7 +112,7 @@ export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
       const idempotencyKey = `drp_idem_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
 
       const order = await placeOrder({
-        tableNumber: selectedTable,
+        tableNumber: effectiveTable,
         paymentMethod,
         customerName: trimmedName,
         customerPhone: cleanPhone,
@@ -124,7 +127,7 @@ export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
         await initiateRazorpayPayment({
           amountPaise: Math.round(cartTotal * 100),
           orderId: order.id,
-          tableNumber: selectedTable,
+          tableNumber: effectiveTable,
           customerName: trimmedName,
           customerPhone: cleanPhone,
           onSuccess: async () => {
@@ -190,8 +193,8 @@ export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
                 />
               </div>
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary text-primary-foreground font-black text-xs uppercase tracking-wider shadow-xs">
-                <MapPin className="h-3.5 w-3.5" />
-                {selectedTable}
+                {isTakeaway ? <Package className="h-3.5 w-3.5" /> : <MapPin className="h-3.5 w-3.5" />}
+                {isTakeaway ? "Takeaway • Parcel" : selectedTable}
               </span>
             </div>
             <span className="text-xs text-muted-foreground font-semibold">
@@ -199,10 +202,12 @@ export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
             </span>
           </div>
           <DialogTitle className="text-xl font-black mt-2 tracking-tight text-foreground">
-            Review & Place Order
+            {isTakeaway ? "Review & Place Takeaway Order" : "Review & Place Order"}
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
-            Your order will be prepared immediately for {selectedTable}.
+            {isTakeaway
+              ? "Your takeaway order will be packed fresh with parcel charges included."
+              : `Your order will be prepared immediately for ${selectedTable}.`}
           </DialogDescription>
         </DialogHeader>
 
@@ -362,7 +367,9 @@ export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
                   )}
                 </div>
                 <p className="text-[11px] text-muted-foreground leading-relaxed">
-                  Get Token number. Pay via Cash or UPI at the billing desk.
+                  {isTakeaway
+                    ? "Get Pickup Token. Pay via Cash or UPI when collecting at desk."
+                    : "Get Token number. Pay via Cash or UPI at the billing desk."}
                 </p>
               </button>
             </div>
@@ -409,11 +416,15 @@ export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
           <div className="space-y-1.5">
             <div className="flex items-center gap-1.5 text-xs font-bold text-foreground">
               <FileText className="h-3.5 w-3.5 text-muted-foreground" />
-              <span>Dining Notes / Request (Optional)</span>
+              <span>{isTakeaway ? "Pickup / Kitchen Notes (Optional)" : "Dining Notes / Request (Optional)"}</span>
             </div>
             <input
               type="text"
-              placeholder="e.g. Please bring glasses with water, dining with kids..."
+              placeholder={
+                isTakeaway
+                  ? "e.g. Pickup in 15 mins, extra ketchup, less spicy..."
+                  : "e.g. Please bring glasses with water, dining with kids..."
+              }
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               className="w-full rounded-xl border border-input bg-background px-3 py-2 text-xs placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary"
@@ -429,7 +440,9 @@ export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
             )}
             <p className="text-[11px] text-muted-foreground">
               {paymentMethod === "counter"
-                ? "You will get a Dining Token. Show it at the counter and pay via Cash or UPI so cooking can begin."
+                ? isTakeaway
+                  ? "You will get a Takeaway Pickup Token. Show it at the counter and pay via Cash or UPI when picking up your parcel."
+                  : "You will get a Dining Token. Show it at the counter and pay via Cash or UPI so cooking can begin."
                 : "Pay online via UPI for instant verification and direct routing to the kitchen."}
             </p>
           </div>

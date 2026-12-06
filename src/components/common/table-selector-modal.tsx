@@ -2,6 +2,7 @@
 
 import React from "react";
 import Image from "next/image";
+import Link from "next/link";
 import {
   Dialog,
   DialogContent,
@@ -11,7 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { TableNumber } from "@/lib/utils";
 import { useRestaurant } from "@/lib/store/restaurant-store";
-import { Check, QrCode } from "lucide-react";
+import { Check, QrCode, Package, ArrowRight } from "lucide-react";
 
 interface TableSelectorModalProps {
   open: boolean;
@@ -98,6 +99,21 @@ export function TableSelectorModal({
               </button>
             );
           })}
+        </div>
+
+        <div className="pt-3 mt-1 border-t border-border/60 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Package className="h-3.5 w-3.5 text-emerald-600" />
+            <span>Ordering parcel from anywhere?</span>
+          </div>
+          <Link
+            href="/takeaway"
+            onClick={() => onOpenChange(false)}
+            className="inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline shrink-0"
+          >
+            <span>Go to Takeaway</span>
+            <ArrowRight className="h-3 w-3" />
+          </Link>
         </div>
       </DialogContent>
     </Dialog>

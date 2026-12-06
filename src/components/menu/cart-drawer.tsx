@@ -19,6 +19,7 @@ interface CartDrawerProps {
   onOpenChange: (open: boolean) => void;
   onCheckout: () => void;
   onSelectTable: () => void;
+  isTakeaway?: boolean;
 }
 
 export function CartDrawer({
@@ -26,6 +27,7 @@ export function CartDrawer({
   onOpenChange,
   onCheckout,
   onSelectTable,
+  isTakeaway = false,
 }: CartDrawerProps) {
   const {
     cart,
@@ -45,7 +47,7 @@ export function CartDrawer({
     if (!isOrderingEnabled) {
       return;
     }
-    if (!selectedTable) {
+    if (!isTakeaway && !selectedTable) {
       onSelectTable();
       return;
     }
@@ -79,27 +81,41 @@ export function CartDrawer({
           )}
         </DialogHeader>
 
-        {/* Table indicator reminder */}
+        {/* Table / Takeaway indicator reminder */}
         <div className="bg-secondary/60 px-4 sm:px-5 py-2.5 flex items-center justify-between text-xs border-b border-border/50">
-          <div className="flex items-center gap-1.5 text-foreground font-semibold">
-            <MapPin className="h-3.5 w-3.5 text-primary" />
-            <span>Dining Table:</span>
-          </div>
-          {selectedTable ? (
-            <button
-              onClick={onSelectTable}
-              className="font-black text-primary hover:underline flex items-center gap-1"
-            >
-              <span>{selectedTable}</span>
-              <span className="text-[10px] text-muted-foreground font-normal">(change)</span>
-            </button>
+          {isTakeaway ? (
+            <>
+              <div className="flex items-center gap-1.5 text-foreground font-semibold">
+                <Package className="h-3.5 w-3.5 text-emerald-600" />
+                <span>Order Type:</span>
+              </div>
+              <span className="font-black text-emerald-700 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-0.5 rounded-full text-[11px]">
+                Takeaway • Parcel Included
+              </span>
+            </>
           ) : (
-            <button
-              onClick={onSelectTable}
-              className="font-bold text-amber-700 bg-amber-100/80 px-2.5 py-0.5 rounded-full border border-amber-300 animate-pulse text-[11px]"
-            >
-              Select Table Now
-            </button>
+            <>
+              <div className="flex items-center gap-1.5 text-foreground font-semibold">
+                <MapPin className="h-3.5 w-3.5 text-primary" />
+                <span>Dining Table:</span>
+              </div>
+              {selectedTable ? (
+                <button
+                  onClick={onSelectTable}
+                  className="font-black text-primary hover:underline flex items-center gap-1"
+                >
+                  <span>{selectedTable}</span>
+                  <span className="text-[10px] text-muted-foreground font-normal">(change)</span>
+                </button>
+              ) : (
+                <button
+                  onClick={onSelectTable}
+                  className="font-bold text-amber-700 bg-amber-100/80 px-2.5 py-0.5 rounded-full border border-amber-300 animate-pulse text-[11px]"
+                >
+                  Select Table Now
+                </button>
+              )}
+            </>
           )}
         </div>
 
@@ -183,20 +199,27 @@ export function CartDrawer({
 
                   {/* Individual Parcel Toggle */}
                   <div className="pt-1">
-                    <button
-                      type="button"
-                      onClick={() => toggleCartItemParcel(item.id)}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all active:scale-95 ${
-                        item.isParcel
-                          ? "bg-primary/10 border-primary/40 text-primary shadow-2xs"
-                          : "bg-secondary/60 border-border/80 text-muted-foreground hover:text-foreground hover:bg-secondary"
-                      }`}
-                    >
-                      <Package className="h-3 w-3" />
-                      <span>
-                        {item.isParcel ? `Parcel ✓ (+₹${parcelRate}/pc)` : `Pack as Parcel (+₹${parcelRate}/pc)`}
+                    {isTakeaway ? (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border bg-emerald-500/10 border-emerald-500/30 text-emerald-700">
+                        <Package className="h-3 w-3" />
+                        <span>Takeaway Parcel (+₹{parcelRate}/pc)</span>
                       </span>
-                    </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => toggleCartItemParcel(item.id)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all active:scale-95 ${
+                          item.isParcel
+                            ? "bg-primary/10 border-primary/40 text-primary shadow-2xs"
+                            : "bg-secondary/60 border-border/80 text-muted-foreground hover:text-foreground hover:bg-secondary"
+                        }`}
+                      >
+                        <Package className="h-3 w-3" />
+                        <span>
+                          {item.isParcel ? `Parcel ✓ (+₹${parcelRate}/pc)` : `Pack as Parcel (+₹${parcelRate}/pc)`}
+                        </span>
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -302,7 +325,7 @@ export function CartDrawer({
                 <span>
                   {!isOrderingEnabled
                     ? "Orders Paused"
-                    : selectedTable
+                    : isTakeaway || selectedTable
                     ? "Proceed to Checkout"
                     : "Select Table & Order"}
                 </span>

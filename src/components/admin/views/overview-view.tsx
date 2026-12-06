@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useRestaurant } from "@/lib/store/restaurant-store";
 import { formatCurrency, getIstDateKey, normalizeOrderStatus, normalizePaymentStatus } from "@/lib/utils";
+import { computeOverviewPaymentMetrics } from "@/lib/overview-metrics";
 import { Badge } from "@/components/ui/badge";
 import { DietBadge } from "@/components/ui/diet-badge";
 import {
@@ -49,33 +50,13 @@ export function OverviewView({ onNavigateTab }: OverviewViewProps) {
     const validTodayOrders = todaysOrders.filter(
       (o) => normalizeOrderStatus(o.status) !== "CANCELLED"
     );
-    const todaySales = validTodayOrders.reduce((sum, o) => sum + o.total, 0);
-    const todayOrdersCount = todaysOrders.length;
+
+    const paymentMetrics = computeOverviewPaymentMetrics(orders, todayIstKey);
 
     const pendingOrders = orders.filter((o) => {
       const st = normalizeOrderStatus(o.status);
       return ["NEW", "ACCEPTED", "PREPARING", "READY"].includes(st);
     }).length;
-
-    const completedOrders = todaysOrders.filter((o) => {
-      const st = normalizeOrderStatus(o.status);
-      return st === "COMPLETED" || st === "SERVED";
-    }).length;
-
-    // Today's payment breakdown
-    const upiOrders = validTodayOrders.filter((o) => o.paymentMethod === "upi_online");
-    const counterOrders = validTodayOrders.filter((o) => o.paymentMethod === "counter");
-
-    const upiTotal = upiOrders.reduce((sum, o) => sum + o.total, 0);
-    const counterTotal = counterOrders.reduce((sum, o) => sum + o.total, 0);
-
-    const paidTotal = validTodayOrders
-      .filter((o) => normalizePaymentStatus(o.paymentStatus) === "PAID")
-      .reduce((sum, o) => sum + o.total, 0);
-
-    const pendingPaymentTotal = validTodayOrders
-      .filter((o) => normalizePaymentStatus(o.paymentStatus) === "PENDING")
-      .reduce((sum, o) => sum + o.total, 0);
 
     // Popular menu items calculation (today)
     const itemMap = new Map<string, { name: string; quantity: number; revenue: number; dietType: "veg" | "non-veg" | "egg"; category: string }>();
@@ -103,14 +84,8 @@ export function OverviewView({ onNavigateTab }: OverviewViewProps) {
     const occupiedTables = tables.filter((t) => t.status === "occupied" || t.status === "needs_attention").length;
 
     return {
-      todaySales,
-      todayOrdersCount,
+      ...paymentMetrics,
       pendingOrders,
-      completedOrders,
-      upiTotal,
-      counterTotal,
-      paidTotal,
-      pendingPaymentTotal,
       popularItems,
       occupiedTables,
     };
@@ -181,7 +156,8 @@ export function OverviewView({ onNavigateTab }: OverviewViewProps) {
             {formatCurrency(metrics.todaySales)}
           </div>
           <p className="text-[11px] text-muted-foreground">
-            {metrics.todayOrdersCount} total orders logged
+            {metrics.paidOrdersCount} paid of {metrics.todayOrdersCount} orders
+            {metrics.pendingPaymentTotal > 0 ? ` • ${formatCurrency(metrics.pendingPaymentTotal)} pending` : ""}
           </p>
         </div>
 
@@ -268,7 +244,11 @@ export function OverviewView({ onNavigateTab }: OverviewViewProps) {
                   <span className="font-bold text-xs text-foreground block">
                     Online UPI (Razorpay)
                   </span>
-                  <span className="text-[10px] text-muted-foreground">Online QR Settlement</span>
+                  <span className="text-[10px] text-muted-foreground">
+                    {metrics.upiPendingTotal > 0
+                      ? `Settled • ${formatCurrency(metrics.upiPendingTotal)} pending`
+                      : "Online QR Settlement (Paid)"}
+                  </span>
                 </div>
               </div>
               <span className="font-black text-sm text-foreground">
@@ -286,7 +266,11 @@ export function OverviewView({ onNavigateTab }: OverviewViewProps) {
                   <span className="font-bold text-xs text-foreground block">
                     Pay at Counter
                   </span>
-                  <span className="text-[10px] text-muted-foreground">Cash / UPI at Counter</span>
+                  <span className="text-[10px] text-muted-foreground">
+                    {metrics.counterPendingTotal > 0
+                      ? `Settled • ${formatCurrency(metrics.counterPendingTotal)} pending`
+                      : "Cash / UPI at Counter (Paid)"}
+                  </span>
                 </div>
               </div>
               <span className="font-black text-sm text-foreground">

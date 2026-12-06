@@ -85,6 +85,7 @@ export async function GET(req: NextRequest) {
           customer_name,
           customer_phone,
           status,
+          payment_method,
           payment_status,
           order_items (
             id,
@@ -122,6 +123,7 @@ export async function GET(req: NextRequest) {
         customer_name?: string | null;
         customer_phone?: string | null;
         status?: string | null;
+        payment_method?: string | null;
         payment_status?: string | null;
         order_items?: Array<{
           id: string;
@@ -162,6 +164,8 @@ export async function GET(req: NextRequest) {
           ? "CANCELLED"
           : paymentRowStatus;
 
+      const resolvedPaymentMethod = (ord.payment_method || row.payment_method) as PaymentMethod;
+
       return {
         id: row.id,
         orderId: row.order_id,
@@ -169,11 +173,11 @@ export async function GET(req: NextRequest) {
         tableNumber: (ord.table_number as TableNumber) || "Table 01",
         customerName: ord.customer_name || undefined,
         customerPhone: ord.customer_phone || undefined,
-        paymentMethod: row.payment_method as PaymentMethod,
+        paymentMethod: resolvedPaymentMethod,
         amountPaise: Number(row.amount_paise),
         amount: paiseToRupees(Number(row.amount_paise)),
         status: resolvedStatus,
-        provider: row.payment_method === "counter" ? "counter" : row.provider || "razorpay",
+        provider: resolvedPaymentMethod === "counter" ? "counter" : row.provider || "razorpay",
         merchantTransactionId: row.merchant_transaction_id || undefined,
         providerReferenceId: row.provider_reference_id || undefined,
         settledAt: row.settled_at || undefined,

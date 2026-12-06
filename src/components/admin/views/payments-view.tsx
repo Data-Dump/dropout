@@ -149,9 +149,50 @@ export function PaymentsView() {
 
   // Combined transactions from DB or mapped from store, enriched with item details
   const allTransactions: LedgerPayment[] = useMemo(() => {
+    const legacyMockNumbers = new Set([
+      "DRP-2758", "DRP-8063", "DRP-2908", "DRP-2421", "DRP-9579", "DRP-7329", "DRP-9855"
+    ]);
+    const cleanOrders = orders.filter((o) => !legacyMockNumbers.has(o.orderNumber));
+
+    const mapOrderToLedgerPayment = (o: (typeof cleanOrders)[number]): LedgerPayment => {
+      const ordPaySt = normalizePaymentStatus(o.paymentStatus);
+      const isOrdCancelled = normalizeOrderStatus(o.status) === "CANCELLED";
+      const effectivePaySt: PaymentStatus =
+        isOrdCancelled && ordPaySt !== "PAID" && ordPaySt !== "REFUNDED" ? "CANCELLED" : ordPaySt;
+      return {
+        id: `p-${o.id}`,
+        orderId: o.id,
+        orderNumber: o.orderNumber,
+        tableNumber: o.tableNumber,
+        customerName: o.customerName,
+        customerPhone: o.customerPhone,
+        paymentMethod: o.paymentMethod,
+        amountPaise: Math.round(o.total * 100),
+        amount: o.total,
+        status: effectivePaySt,
+        provider: o.paymentMethod === "counter" ? "counter" : "razorpay",
+        merchantTransactionId: o.idempotencyKey ? `MT_${o.orderNumber}_${o.idempotencyKey.slice(0, 8)}` : undefined,
+        createdAt: o.createdAt,
+        items: (o.items || []).map((oi) => ({
+          id: oi.id,
+          name: oi.name,
+          quantity: oi.quantity,
+          price: oi.price,
+          dietType: oi.dietType,
+          specialInstructions: oi.specialInstructions,
+        })),
+      };
+    };
+
     // If successfully queried from Supabase database and has payments, use DB records enriched with store
     if (hasLoadedFromDb && dbPayments.length > 0) {
-      return dbPayments.map((p) => {
+      const seenOrderIds = new Set<string>();
+      const seenOrderNumbers = new Set<string>();
+
+      const dbRows = dbPayments.map((p) => {
+        seenOrderIds.add(p.orderId);
+        if (p.orderNumber) seenOrderNumbers.add(p.orderNumber);
+
         let items: LedgerItem[] = (p.items || []).map((it) => ({
           id: it.id,
           name: it.name,
@@ -201,43 +242,15 @@ export function PaymentsView() {
           items,
         };
       });
+
+      const missingOrders = cleanOrders
+        .filter((o) => !seenOrderIds.has(o.id) && !seenOrderNumbers.has(o.orderNumber))
+        .map(mapOrderToLedgerPayment);
+
+      return [...dbRows, ...missingOrders];
     }
 
-    // When NOT loaded from DB yet, or if DB is empty, use active store orders
-    const legacyMockNumbers = new Set([
-      "DRP-2758", "DRP-8063", "DRP-2908", "DRP-2421", "DRP-9579", "DRP-7329", "DRP-9855"
-    ]);
-    const cleanOrders = orders.filter((o) => !legacyMockNumbers.has(o.orderNumber));
-
-    return cleanOrders.map((o) => {
-      const ordPaySt = normalizePaymentStatus(o.paymentStatus);
-      const isOrdCancelled = normalizeOrderStatus(o.status) === "CANCELLED";
-      const effectivePaySt: PaymentStatus =
-        isOrdCancelled && ordPaySt !== "PAID" && ordPaySt !== "REFUNDED" ? "CANCELLED" : ordPaySt;
-      return {
-        id: `p-${o.id}`,
-        orderId: o.id,
-        orderNumber: o.orderNumber,
-        tableNumber: o.tableNumber,
-        customerName: o.customerName,
-        customerPhone: o.customerPhone,
-        paymentMethod: o.paymentMethod,
-        amountPaise: Math.round(o.total * 100),
-        amount: o.total,
-        status: effectivePaySt,
-        provider: o.paymentMethod === "counter" ? "counter" : "razorpay",
-        merchantTransactionId: o.idempotencyKey ? `MT_${o.orderNumber}_${o.idempotencyKey.slice(0, 8)}` : undefined,
-        createdAt: o.createdAt,
-        items: (o.items || []).map((oi) => ({
-          id: oi.id,
-          name: oi.name,
-          quantity: oi.quantity,
-          price: oi.price,
-          dietType: oi.dietType,
-          specialInstructions: oi.specialInstructions,
-        })),
-      };
-    });
+    return cleanOrders.map(mapOrderToLedgerPayment);
   }, [hasLoadedFromDb, dbPayments, orders]);
 
   const dateFilteredTransactions = useMemo(() => {

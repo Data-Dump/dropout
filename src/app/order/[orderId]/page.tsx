@@ -27,6 +27,7 @@ import {
   CreditCard,
   ShieldCheck,
   AlertTriangle,
+  Package,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -305,6 +306,30 @@ export default function OrderTrackingPage() {
             <Badge className="bg-emerald-600 text-white font-mono text-[10px] font-black">
               PAID
             </Badge>
+          </div>
+        )}
+
+        {/* Takeaway Polite Pickup Caution (highlighted after confirmation) */}
+        {isTakeaway && (isPaid || isCounter) && (
+          <div className="rounded-2xl border-2 border-amber-300 bg-amber-50/90 p-4 shadow-xs flex items-start gap-3 animate-in fade-in slide-in-from-top-2 duration-500">
+            <div className="h-9 w-9 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-2xs">
+              <Package className="h-5 w-5" />
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h4 className="font-black text-xs sm:text-sm text-amber-950">
+                  Please Collect Your Takeaway On Time
+                </h4>
+                {isPaid && (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-900 font-bold text-[10px] uppercase tracking-wider animate-pulse">
+                    Pickup Notice
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] sm:text-xs text-amber-900/90 leading-relaxed">
+                Your order will be freshly prepared, carefully packed, and placed at our pickup counter. We kindly request you to arrive on time so you enjoy it fresh &amp; warm — please note that DROPOUT Cafe is not responsible for any change in freshness, warmth, or quality if pickup is delayed.
+              </p>
+            </div>
           </div>
         )}
 

@@ -133,7 +133,9 @@ export function CheckoutModal({ open, onOpenChange, isTakeaway = false }: Checko
           onSuccess: async () => {
             updatePaymentStatus(order.id, "PAID", { localOnly: true });
             toast.success(`Order #${order.orderNumber} paid & confirmed!`, {
-              description: `Delivering directly to ${order.tableNumber}`,
+              description: isTakeaway
+                ? "Your food will be prepared & packed. Kindly collect on time so it stays fresh!"
+                : `Delivering directly to ${order.tableNumber}`,
             });
             onOpenChange(false);
             router.push(`/order/${order.id}`);
@@ -158,7 +160,9 @@ export function CheckoutModal({ open, onOpenChange, isTakeaway = false }: Checko
 
       // Pay at counter flow
       toast.success(`Order #${order.orderNumber} placed successfully!`, {
-        description: `Delivering directly to ${order.tableNumber}`,
+        description: isTakeaway
+          ? "Takeaway pickup token ready. Kindly pay at the counter & collect on time."
+          : `Delivering directly to ${order.tableNumber}`,
       });
 
       onOpenChange(false);
@@ -446,6 +450,16 @@ export function CheckoutModal({ open, onOpenChange, isTakeaway = false }: Checko
                 : "Pay online via UPI for instant verification and direct routing to the kitchen."}
             </p>
           </div>
+
+          {/* Polite Takeaway Pickup Notice */}
+          {isTakeaway && (
+            <div className="p-3 rounded-xl bg-amber-50/80 border border-amber-200 text-xs flex items-start gap-2.5">
+              <Package className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+              <p className="text-[11px] text-amber-950 leading-relaxed">
+                <strong>Friendly Pickup Note:</strong> Your food will be freshly prepared, packed, and placed at our counter. We kindly request you to collect it on time — DROPOUT Cafe cannot be held responsible for temperature or quality changes if pickup is delayed.
+              </p>
+            </div>
+          )}
 
           {/* Wrapping Up Notice */}
           {!isOrderingEnabled && (

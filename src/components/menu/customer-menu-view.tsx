@@ -111,33 +111,6 @@ export function CustomerMenuView({ mode = "dine_in" }: CustomerMenuViewProps) {
         </div>
       )}
 
-      {isTakeaway && (
-        <div className="bg-emerald-500/10 border-b border-emerald-500/25 px-4 sm:px-6 py-3">
-          <div className="container max-w-6xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="flex items-start sm:items-center gap-2.5">
-              <div className="h-8 w-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-xs">
-                <Package className="h-4 w-4" />
-              </div>
-              <div>
-                <h1 className="text-xs sm:text-sm font-black text-foreground tracking-tight">
-                  Takeaway &amp; Self-Pickup — Order from Anywhere
-                </h1>
-                <p className="text-[11px] text-muted-foreground">
-                  Parcel charges (+₹10/item • +₹15/pizza) are already added. Pay online via UPI or at pickup.
-                </p>
-              </div>
-            </div>
-            <Link
-              href="/"
-              className="inline-flex items-center gap-1 text-[11px] font-bold text-primary hover:underline shrink-0 self-end sm:self-center"
-            >
-              <span>Dine-In? Select Table</span>
-              <ArrowRight className="h-3 w-3" />
-            </Link>
-          </div>
-        </div>
-      )}
-
       {/* Search + Category bar */}
       <div className="sticky top-14 z-30 bg-background/95 backdrop-blur-md border-b border-border/60">
         <div className="container max-w-6xl mx-auto px-4 sm:px-6 py-2.5 space-y-2">

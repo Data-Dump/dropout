@@ -4,19 +4,33 @@ import {
   getStaffSessionFromRequest,
   isDirectBrowserDocumentRequest,
   directBrowserBlockedResponse,
+  verifyStaffCsrfOrigin,
 } from "@/lib/auth/staff-session";
+import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 import { safeServerError, sanitizeText } from "@/lib/security/sanitize";
 import { normalizeTableNumber } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
 function requireSuperAdmin(req: NextRequest): NextResponse | null {
+  const csrfErr = verifyStaffCsrfOrigin(req);
+  if (csrfErr) return csrfErr;
+
   const session = getStaffSessionFromRequest(req);
   if (!session) {
     return NextResponse.json({ error: "Authentication required" }, { status: 401 });
   }
   if (session.role !== "superadmin") {
     return NextResponse.json({ error: "Forbidden: SuperAdmin access required" }, { status: 403 });
+  }
+
+  const ip = getClientIp(req);
+  const rl = checkRateLimit(`tables-write:${ip}`, 60, 60 * 1000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests. Please wait a moment." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+    );
   }
   return null;
 }

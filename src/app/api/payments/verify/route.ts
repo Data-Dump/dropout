@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { getRazorpayClient } from "@/lib/payments/razorpay";
 import { normalizePaymentStatus, paiseToRupees } from "@/lib/utils";
+import { getStaffSessionFromRequest } from "@/lib/auth/staff-session";
 import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
-import { safeServerError } from "@/lib/security/sanitize";
+import { isValidUuid, safeServerError } from "@/lib/security/sanitize";
 import {
   createSupabasePaymentAdapter,
   fetchRazorpayOrderMetadataDefault,
@@ -39,6 +40,23 @@ export async function GET(req: NextRequest) {
         { error: "orderId or mtx (merchantTransactionId) is required." },
         { status: 400 }
       );
+    }
+
+    // Prevent sequential DRP-YYYYMMDD-NNN order number enumeration by unauthenticated callers
+    const session = getStaffSessionFromRequest(req);
+    if (!session) {
+      if (orderId && !isValidUuid(orderId)) {
+        return NextResponse.json(
+          { error: "Valid orderId UUID is required." },
+          { status: 400 }
+        );
+      }
+      if (!orderId && mtx && !mtx.startsWith("order_")) {
+        return NextResponse.json(
+          { error: "Valid payment reference is required." },
+          { status: 400 }
+        );
+      }
     }
 
     const supabaseAdmin = getSupabaseAdminClient();

@@ -5,6 +5,7 @@ import {
   isDirectBrowserDocumentRequest,
   directBrowserBlockedResponse,
 } from "@/lib/auth/staff-session";
+import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 import { safeServerError } from "@/lib/security/sanitize";
 import { getIstStartOfDay, paiseToRupees, normalizeOrderStatus, normalizePaymentStatus } from "@/lib/utils";
 
@@ -80,6 +81,15 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
+    const ip = getClientIp(req);
+    const rl = checkRateLimit(`reports-get:${ip}`, 30, 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many report requests. Please wait a moment." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+      );
+    }
+
     const url = new URL(req.url);
     const timeframe = url.searchParams.get("timeframe") || "today"; // "today" | "yesterday" | "week" | "month" | "custom"
     const customStart = url.searchParams.get("startDate");
@@ -110,6 +120,13 @@ export async function GET(req: NextRequest) {
       }
       if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
         return NextResponse.json({ error: "Invalid custom date range." }, { status: 400 });
+      }
+      if (startDate.getTime() > endDate.getTime()) {
+        return NextResponse.json({ error: "Start date must be on or before end date." }, { status: 400 });
+      }
+      const maxRangeMs = 366 * 24 * 60 * 60 * 1000;
+      if (endDate.getTime() - startDate.getTime() > maxRangeMs) {
+        return NextResponse.json({ error: "Custom date range cannot exceed 366 days." }, { status: 400 });
       }
     } else {
       startDate = getIstStartOfDay(now, 0);

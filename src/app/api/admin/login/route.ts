@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@supabase/supabase-js";
-import { attachStaffSessionCookie, createStaffSessionToken } from "@/lib/auth/staff-session";
+import { attachStaffSessionCookie, createStaffSessionToken, verifyStaffCsrfOrigin } from "@/lib/auth/staff-session";
 import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 import { safeServerError } from "@/lib/security/sanitize";
 
@@ -17,6 +17,9 @@ function normalizeRole(rawRole?: string | null): "superadmin" | "kitchen" | null
 
 export async function POST(req: NextRequest) {
   try {
+    const csrfErr = verifyStaffCsrfOrigin(req);
+    if (csrfErr) return csrfErr;
+
     const ip = getClientIp(req);
     const rl = checkRateLimit(`admin-login:${ip}`, 10, 5 * 60 * 1000);
     if (!rl.allowed) {
@@ -34,6 +37,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { error: "Role/Email and password are required." },
         { status: 400 }
+      );
+    }
+
+    const accountRl = checkRateLimit(`admin-login-acct:${ip}:${rawAccount.slice(0, 64)}`, 8, 5 * 60 * 1000);
+    if (!accountRl.allowed) {
+      return NextResponse.json(
+        { error: "Too many login attempts for this account. Please wait a few minutes." },
+        { status: 429, headers: { "Retry-After": String(accountRl.retryAfterSec) } }
       );
     }
 

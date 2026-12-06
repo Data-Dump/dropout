@@ -4,6 +4,7 @@ import {
   getStaffSessionFromRequest,
   isDirectBrowserDocumentRequest,
   directBrowserBlockedResponse,
+  verifyStaffCsrfOrigin,
 } from "@/lib/auth/staff-session";
 import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 import { sanitizeText, safeServerError, isValidUuid } from "@/lib/security/sanitize";
@@ -206,6 +207,9 @@ export async function PATCH(req: NextRequest) {
       return directBrowserBlockedResponse();
     }
 
+    const csrfErr = verifyStaffCsrfOrigin(req);
+    if (csrfErr) return csrfErr;
+
     const authErr = requireSuperAdmin(req);
     if (authErr) return authErr;
 
@@ -258,6 +262,9 @@ export async function DELETE(req: NextRequest) {
     if (isDirectBrowserDocumentRequest(req)) {
       return directBrowserBlockedResponse();
     }
+
+    const csrfErr = verifyStaffCsrfOrigin(req);
+    if (csrfErr) return csrfErr;
 
     const authErr = requireSuperAdmin(req);
     if (authErr) return authErr;

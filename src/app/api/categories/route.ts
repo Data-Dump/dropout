@@ -4,18 +4,32 @@ import {
   getStaffSessionFromRequest,
   isDirectBrowserDocumentRequest,
   directBrowserBlockedResponse,
+  verifyStaffCsrfOrigin,
 } from "@/lib/auth/staff-session";
+import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 import { isValidUuid, safeServerError, sanitizeText } from "@/lib/security/sanitize";
 
 export const dynamic = "force-dynamic";
 
 function requireSuperAdmin(req: NextRequest): NextResponse | null {
+  const csrfErr = verifyStaffCsrfOrigin(req);
+  if (csrfErr) return csrfErr;
+
   const session = getStaffSessionFromRequest(req);
   if (!session) {
     return NextResponse.json({ error: "Authentication required" }, { status: 401 });
   }
   if (session.role !== "superadmin") {
     return NextResponse.json({ error: "Forbidden: SuperAdmin access required" }, { status: 403 });
+  }
+
+  const ip = getClientIp(req);
+  const rl = checkRateLimit(`categories-write:${ip}`, 60, 60 * 1000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests. Please wait a moment." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+    );
   }
   return null;
 }
@@ -151,12 +165,18 @@ export async function PATCH(req: NextRequest) {
 
     if (isValidUuid(id)) {
       const payload: Record<string, unknown> = { updated_at: new Date().toISOString() };
-      if (updates.name !== undefined) payload.name = sanitizeText(updates.name, 80);
+      if (updates.name !== undefined) {
+        const cleanName = sanitizeText(updates.name, 80);
+        if (!cleanName) return NextResponse.json({ error: "Category name cannot be empty" }, { status: 400 });
+        payload.name = cleanName;
+      }
       if (updates.slug !== undefined) {
-        payload.slug = sanitizeText(updates.slug, 80)
+        const cleanSlug = sanitizeText(updates.slug, 80)
           .toLowerCase()
           .replace(/[^a-z0-9]+/g, "-")
           .replace(/^-|-$/g, "");
+        if (!cleanSlug) return NextResponse.json({ error: "Category slug cannot be empty" }, { status: 400 });
+        payload.slug = cleanSlug;
       }
       if (updates.description !== undefined) payload.description = sanitizeText(updates.description, 250) || null;
       if (updates.displayOrder !== undefined) {

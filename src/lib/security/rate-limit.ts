@@ -7,11 +7,21 @@ interface RateLimitBucket {
 const buckets = new Map<string, RateLimitBucket>();
 
 export function getClientIp(req: NextRequest): string {
-  const forwarded = req.headers.get("x-forwarded-for");
-  if (forwarded) {
-    return forwarded.split(",")[0].trim();
+  const candidates = [
+    req.headers.get("x-vercel-forwarded-for")?.split(",")[0],
+    req.headers.get("cf-connecting-ip"),
+    req.headers.get("x-real-ip"),
+    req.headers.get("x-forwarded-for")?.split(",")[0],
+  ];
+
+  for (const raw of candidates) {
+    const cleaned = (raw || "").trim().slice(0, 64);
+    if (cleaned && /^[a-zA-Z0-9.:_-]+$/.test(cleaned)) {
+      return cleaned;
+    }
   }
-  return req.headers.get("x-real-ip")?.trim() || "unknown";
+
+  return "unknown";
 }
 
 /**

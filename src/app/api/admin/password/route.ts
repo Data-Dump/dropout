@@ -5,6 +5,7 @@ import {
   getStaffSessionFromRequest,
   isDirectBrowserDocumentRequest,
   directBrowserBlockedResponse,
+  verifyStaffCsrfOrigin,
 } from "@/lib/auth/staff-session";
 import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 import { safeServerError } from "@/lib/security/sanitize";
@@ -22,6 +23,9 @@ export async function POST(req: NextRequest) {
     if (isDirectBrowserDocumentRequest(req)) {
       return directBrowserBlockedResponse();
     }
+
+    const csrfErr = verifyStaffCsrfOrigin(req);
+    if (csrfErr) return csrfErr;
 
     const session = getStaffSessionFromRequest(req);
     if (!session) {

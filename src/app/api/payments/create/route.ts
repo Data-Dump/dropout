@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createPhonePePaymentSession } from "@/lib/payments/phonepe";
 import { paiseToRupees } from "@/lib/utils";
+import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 import { safeServerError } from "@/lib/security/sanitize";
 
 export const dynamic = "force-dynamic";
@@ -20,6 +21,15 @@ const PHONEPE_ONLINE_AVAILABLE = process.env.ENABLE_PHONEPE_ONLINE === "true"; /
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = getClientIp(req);
+    const rl = checkRateLimit(`payments-create:${ip}`, 20, 5 * 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many payment requests. Please wait a moment." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+      );
+    }
+
     const body = (await req.json()) as CreatePaymentRequestBody;
 
     // Check if PhonePe online is available

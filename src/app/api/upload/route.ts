@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
-import { getStaffSessionFromRequest } from "@/lib/auth/staff-session";
-import { safeServerError } from "@/lib/security/sanitize";
+import { getStaffSessionFromRequest, verifyStaffCsrfOrigin } from "@/lib/auth/staff-session";
+import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
+import { safeServerError, validateImageMagicBytes } from "@/lib/security/sanitize";
 
 export const dynamic = "force-dynamic";
 
@@ -17,12 +18,24 @@ const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
 
 export async function POST(req: NextRequest) {
   try {
+    const csrfErr = verifyStaffCsrfOrigin(req);
+    if (csrfErr) return csrfErr;
+
     const session = getStaffSessionFromRequest(req);
     if (!session) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
     if (session.role !== "superadmin") {
       return NextResponse.json({ error: "Forbidden: SuperAdmin access required" }, { status: 403 });
+    }
+
+    const ip = getClientIp(req);
+    const rl = checkRateLimit(`menu-upload:${ip}`, 20, 5 * 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many uploads. Please wait a few minutes." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+      );
     }
 
     const supabaseAdmin = getSupabaseAdminClient();
@@ -58,6 +71,13 @@ export async function POST(req: NextRequest) {
     const arrayBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
 
+    if (!validateImageMagicBytes(buffer, file.type)) {
+      return NextResponse.json(
+        { error: "File contents do not match a valid JPEG, PNG, WebP, or AVIF image." },
+        { status: 400 }
+      );
+    }
+
     const { error: uploadError } = await supabaseAdmin.storage
       .from("menu-images")
       .upload(filePath, buffer, {
@@ -68,7 +88,7 @@ export async function POST(req: NextRequest) {
 
     if (uploadError) {
       return NextResponse.json(
-        { error: `Upload to Supabase Storage failed: ${uploadError.message}` },
+        { error: safeServerError(uploadError, "Upload to Supabase Storage failed.") },
         { status: 500 }
       );
     }

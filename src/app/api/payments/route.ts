@@ -4,7 +4,9 @@ import {
   getStaffSessionFromRequest,
   isDirectBrowserDocumentRequest,
   directBrowserBlockedResponse,
+  verifyStaffCsrfOrigin,
 } from "@/lib/auth/staff-session";
+import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 import { isValidUuid, safeServerError } from "@/lib/security/sanitize";
 import { normalizeOrderStatus, normalizePaymentStatus, paiseToRupees, TableNumber } from "@/lib/utils";
 import { PaymentMethod, PaymentStatus } from "@/types";
@@ -199,6 +201,9 @@ export async function PATCH(req: NextRequest) {
       return directBrowserBlockedResponse();
     }
 
+    const csrfErr = verifyStaffCsrfOrigin(req);
+    if (csrfErr) return csrfErr;
+
     const session = getStaffSessionFromRequest(req);
     if (!session) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
@@ -207,11 +212,28 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
+    const ip = getClientIp(req);
+    const rl = checkRateLimit(`payments-patch:${ip}`, 60, 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Please wait a moment." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+      );
+    }
+
     const body = await req.json();
     const { orderId, paymentId, status, paymentMethod } = body;
 
     if (!orderId && !paymentId) {
       return NextResponse.json({ error: "orderId or paymentId is required" }, { status: 400 });
+    }
+
+    const ALLOWED_PAYMENT_STATUSES = new Set(["PENDING", "PAID", "FAILED", "REFUNDED", "CANCELLED"]);
+    if (status !== undefined) {
+      const rawPayUpper = String(status).trim().toUpperCase();
+      if (rawPayUpper !== "CANCELED" && !ALLOWED_PAYMENT_STATUSES.has(rawPayUpper)) {
+        return NextResponse.json({ error: "Invalid payment status value." }, { status: 400 });
+      }
     }
 
     const canonicalStatus = normalizePaymentStatus(status || "PAID");
@@ -270,12 +292,24 @@ export async function DELETE(req: NextRequest) {
       return directBrowserBlockedResponse();
     }
 
+    const csrfErr = verifyStaffCsrfOrigin(req);
+    if (csrfErr) return csrfErr;
+
     const session = getStaffSessionFromRequest(req);
     if (!session) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
     if (session.role !== "superadmin") {
       return NextResponse.json({ error: "Forbidden: SuperAdmin access required" }, { status: 403 });
+    }
+
+    const ip = getClientIp(req);
+    const rl = checkRateLimit(`payments-delete:${ip}`, 10, 5 * 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Please wait a moment." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+      );
     }
 
     const supabaseAdmin = getSupabaseAdminClient();
@@ -287,7 +321,7 @@ export async function DELETE(req: NextRequest) {
     const { data: payments, error: selErr } = await supabaseAdmin.from("payments").select("id, order_id");
     if (selErr) {
       console.error("Error selecting payments for deletion:", selErr);
-      return NextResponse.json({ error: selErr.message }, { status: 500 });
+      return NextResponse.json({ error: safeServerError(selErr, "Failed to query payments") }, { status: 500 });
     }
 
     const paymentIds = (payments || []).map((p: { id: string }) => p.id);
@@ -320,8 +354,8 @@ export async function DELETE(req: NextRequest) {
       success: true,
       foundPayments: paymentIds.length,
       foundOrders: allOrderIds.length,
-      paymentError: delPaymentErr?.message || null,
-      orderError: delOrderErr?.message || null,
+      paymentError: delPaymentErr ? safeServerError(delPaymentErr, "Failed to purge payments") : null,
+      orderError: delOrderErr ? safeServerError(delOrderErr, "Failed to purge orders") : null,
     });
   } catch (err: unknown) {
     console.error("Delete Payments Error:", err);

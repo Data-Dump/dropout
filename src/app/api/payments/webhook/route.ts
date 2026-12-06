@@ -97,10 +97,11 @@ export async function POST(req: NextRequest) {
         }
       }
     } catch (statusErr) {
-      console.warn("Secondary checkStatus query error, evaluating webhook event status:", statusErr);
-      if (event.status === "SUCCESS") {
-        isConfirmedSuccess = true;
-      }
+      console.error("Secondary checkStatus query failed; refusing to confirm payment without provider status check:", statusErr);
+      return NextResponse.json(
+        { error: "Unable to complete secondary status verification" },
+        { status: 503 }
+      );
     }
 
     // 5. Update Database Records

@@ -14,9 +14,8 @@ export function getRazorpayClient(): Razorpay {
     const missing: string[] = [];
     if (!key_id) missing.push("RAZORPAY_KEY_ID");
     if (!key_secret) missing.push("RAZORPAY_KEY_SECRET");
-    throw new Error(
-      `Razorpay credentials missing on server: ${missing.join(", ")}. Please ensure they are added in Vercel Project Settings > Environment Variables and that the project is redeployed.`
-    );
+    console.error(`[Razorpay] Missing credentials on server: ${missing.join(", ")}`);
+    throw new Error("Online payment gateway is temporarily unavailable.");
   }
 
   if (!razorpayInstance) {

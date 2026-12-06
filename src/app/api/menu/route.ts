@@ -1,19 +1,34 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
-import { getStaffSessionFromRequest, isDirectBrowserDocumentRequest, directBrowserBlockedResponse } from "@/lib/auth/staff-session";
+import { getStaffSessionFromRequest, isDirectBrowserDocumentRequest, directBrowserBlockedResponse, verifyStaffCsrfOrigin } from "@/lib/auth/staff-session";
+import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 import { isValidUuid, safeServerError, sanitizeImageUrl, sanitizeText } from "@/lib/security/sanitize";
 import { paiseToRupees, rupeesToPaise } from "@/lib/utils";
 import { MenuItem, MenuItemVariant, AddOnOption, AddOnGroup, DietType } from "@/types";
 
 export const dynamic = "force-dynamic";
 
+const ALLOWED_DIET_TYPES = new Set<DietType>(["veg", "non-veg", "egg"]);
+
 function requireSuperAdmin(req: NextRequest): NextResponse | null {
+  const csrfErr = verifyStaffCsrfOrigin(req);
+  if (csrfErr) return csrfErr;
+
   const session = getStaffSessionFromRequest(req);
   if (!session) {
     return NextResponse.json({ error: "Authentication required" }, { status: 401 });
   }
   if (session.role !== "superadmin") {
     return NextResponse.json({ error: "Forbidden: SuperAdmin access required" }, { status: 403 });
+  }
+
+  const ip = getClientIp(req);
+  const rl = checkRateLimit(`menu-write:${ip}`, 60, 60 * 1000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests. Please wait a moment." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+    );
   }
   return null;
 }
@@ -151,8 +166,13 @@ export async function POST(req: NextRequest) {
     const item = body as Omit<MenuItem, "id">;
 
     const cleanName = sanitizeText(item.name, 140);
-    if (!cleanName || typeof item.price !== "number" || !Number.isFinite(item.price) || item.price < 0) {
+    const parsedPrice = Number(item.price);
+    if (!cleanName || !Number.isFinite(parsedPrice) || parsedPrice < 0 || parsedPrice > 100000) {
       return NextResponse.json({ error: "Invalid item name or price" }, { status: 400 });
+    }
+    const cleanDietType = (item.dietType || "veg") as DietType;
+    if (!ALLOWED_DIET_TYPES.has(cleanDietType)) {
+      return NextResponse.json({ error: "Invalid dietType" }, { status: 400 });
     }
 
     const comboTags = (item.comboIncludes || [])
@@ -173,14 +193,14 @@ export async function POST(req: NextRequest) {
       .insert({
         name: cleanName,
         description: sanitizeText(item.description, 400) || null,
-        price_paise: rupeesToPaise(item.price),
+        price_paise: rupeesToPaise(parsedPrice),
         old_price_paise:
-          item.oldPrice && Number.isFinite(item.oldPrice) && item.oldPrice > 0
-            ? rupeesToPaise(item.oldPrice)
+          item.oldPrice && Number.isFinite(Number(item.oldPrice)) && Number(item.oldPrice) > 0
+            ? rupeesToPaise(Number(item.oldPrice))
             : null,
         discount_text: sanitizeText(item.discountText, 50) || null,
         category_id: isValidUuid(item.categoryId) ? item.categoryId.trim() : null,
-        diet_type: item.dietType || "veg",
+        diet_type: cleanDietType,
         image_url: finalImageUrl,
         portion_size: sanitizeText(item.portionSize, 50) || null,
         is_available: item.isAvailable ?? true,
@@ -199,31 +219,49 @@ export async function POST(req: NextRequest) {
 
     const itemId = createdRow.id;
 
-    // Insert variants
-    if (item.variants && item.variants.length > 0) {
-      await supabaseAdmin.from("menu_variants").insert(
-        item.variants.map((v, idx) => ({
-          menu_item_id: itemId,
-          name: v.name,
-          price_paise: rupeesToPaise(v.price),
-          is_default: v.isDefault || idx === 0,
-          is_available: v.isAvailable ?? true,
-          display_order: idx,
-        }))
-      );
+    // Insert sanitized variants
+    if (Array.isArray(item.variants) && item.variants.length > 0) {
+      const sanitizedVariants = item.variants
+        .slice(0, 20)
+        .map((v, idx) => {
+          const vName = sanitizeText(v?.name, 100);
+          const vPrice = Number(v?.price);
+          if (!vName || !Number.isFinite(vPrice) || vPrice < 0 || vPrice > 100000) return null;
+          return {
+            menu_item_id: itemId,
+            name: vName,
+            price_paise: rupeesToPaise(vPrice),
+            is_default: Boolean(v.isDefault) || idx === 0,
+            is_available: v.isAvailable ?? true,
+            display_order: idx,
+          };
+        })
+        .filter((v): v is NonNullable<typeof v> => v !== null);
+      if (sanitizedVariants.length > 0) {
+        await supabaseAdmin.from("menu_variants").insert(sanitizedVariants);
+      }
     }
 
-    // Insert add-ons
+    // Insert sanitized add-ons
     const addOns = item.addOnGroups?.flatMap((g) => g.options) || [];
     if (addOns.length > 0) {
-      await supabaseAdmin.from("menu_addons").insert(
-        addOns.map((opt) => ({
-          menu_item_id: itemId,
-          name: opt.name,
-          price_paise: rupeesToPaise(opt.price),
-          is_available: true,
-        }))
-      );
+      const sanitizedAddons = addOns
+        .slice(0, 30)
+        .map((opt) => {
+          const optName = sanitizeText(opt?.name, 100);
+          const optPrice = Number(opt?.price);
+          if (!optName || !Number.isFinite(optPrice) || optPrice < 0 || optPrice > 100000) return null;
+          return {
+            menu_item_id: itemId,
+            name: optName,
+            price_paise: rupeesToPaise(optPrice),
+            is_available: true,
+          };
+        })
+        .filter((a): a is NonNullable<typeof a> => a !== null);
+      if (sanitizedAddons.length > 0) {
+        await supabaseAdmin.from("menu_addons").insert(sanitizedAddons);
+      }
     }
 
     return NextResponse.json({
@@ -269,21 +307,30 @@ export async function PATCH(req: NextRequest) {
       updated_at: new Date().toISOString(),
     };
 
-    if (updates.name !== undefined) payload.name = sanitizeText(updates.name, 140);
+    if (updates.name !== undefined) {
+      const cleanName = sanitizeText(updates.name, 140);
+      if (!cleanName) return NextResponse.json({ error: "Item name cannot be empty" }, { status: 400 });
+      payload.name = cleanName;
+    }
     if (updates.description !== undefined) payload.description = sanitizeText(updates.description, 400) || null;
     if (updates.price !== undefined) {
       const p = Number(updates.price);
-      if (!Number.isFinite(p) || p < 0) {
+      if (!Number.isFinite(p) || p < 0 || p > 100000) {
         return NextResponse.json({ error: "Invalid price" }, { status: 400 });
       }
       payload.price_paise = rupeesToPaise(p);
     }
     if (updates.oldPrice !== undefined) {
       const op = Number(updates.oldPrice);
-      payload.old_price_paise = updates.oldPrice && Number.isFinite(op) && op > 0 ? rupeesToPaise(op) : null;
+      payload.old_price_paise = updates.oldPrice && Number.isFinite(op) && op > 0 && op <= 100000 ? rupeesToPaise(op) : null;
     }
     if (updates.discountText !== undefined) payload.discount_text = sanitizeText(updates.discountText, 50) || null;
-    if (updates.dietType !== undefined) payload.diet_type = updates.dietType;
+    if (updates.dietType !== undefined) {
+      if (!ALLOWED_DIET_TYPES.has(updates.dietType as DietType)) {
+        return NextResponse.json({ error: "Invalid dietType" }, { status: 400 });
+      }
+      payload.diet_type = updates.dietType;
+    }
     if (updates.imageUrl !== undefined) {
       payload.image_url = sanitizeImageUrl(updates.imageUrl);
     }
@@ -324,37 +371,53 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ error: safeServerError(updateError, "Failed to update menu item") }, { status: 500 });
       }
 
-      // Sync variants if provided
+      // Sync sanitized variants if provided
       if (updates.variants !== undefined) {
         await supabaseAdmin.from("menu_variants").delete().eq("menu_item_id", id);
-        const variantsList: MenuItemVariant[] = updates.variants || [];
-        if (variantsList.length > 0) {
-          await supabaseAdmin.from("menu_variants").insert(
-            variantsList.map((v, idx) => ({
+        const variantsList: MenuItemVariant[] = Array.isArray(updates.variants) ? updates.variants : [];
+        const sanitizedVariants = variantsList
+          .slice(0, 20)
+          .map((v, idx) => {
+            const vName = sanitizeText(v?.name, 100);
+            const vPrice = Number(v?.price);
+            if (!vName || !Number.isFinite(vPrice) || vPrice < 0 || vPrice > 100000) return null;
+            return {
               menu_item_id: id,
-              name: v.name,
-              price_paise: rupeesToPaise(v.price),
-              is_default: v.isDefault || idx === 0,
+              name: vName,
+              price_paise: rupeesToPaise(vPrice),
+              is_default: Boolean(v.isDefault) || idx === 0,
               is_available: v.isAvailable ?? true,
               display_order: idx,
-            }))
-          );
+            };
+          })
+          .filter((v): v is NonNullable<typeof v> => v !== null);
+        if (sanitizedVariants.length > 0) {
+          await supabaseAdmin.from("menu_variants").insert(sanitizedVariants);
         }
       }
 
-      // Sync add-ons if provided
+      // Sync sanitized add-ons if provided
       if (updates.addOnGroups !== undefined) {
         await supabaseAdmin.from("menu_addons").delete().eq("menu_item_id", id);
-        const addOnsList: AddOnOption[] = (updates.addOnGroups || []).flatMap((g: AddOnGroup) => g.options || []);
-        if (addOnsList.length > 0) {
-          await supabaseAdmin.from("menu_addons").insert(
-            addOnsList.map((opt) => ({
+        const addOnsList: AddOnOption[] = (Array.isArray(updates.addOnGroups) ? updates.addOnGroups : []).flatMap(
+          (g: AddOnGroup) => (Array.isArray(g?.options) ? g.options : [])
+        );
+        const sanitizedAddons = addOnsList
+          .slice(0, 30)
+          .map((opt) => {
+            const optName = sanitizeText(opt?.name, 100);
+            const optPrice = Number(opt?.price);
+            if (!optName || !Number.isFinite(optPrice) || optPrice < 0 || optPrice > 100000) return null;
+            return {
               menu_item_id: id,
-              name: opt.name,
-              price_paise: rupeesToPaise(opt.price),
+              name: optName,
+              price_paise: rupeesToPaise(optPrice),
               is_available: true,
-            }))
-          );
+            };
+          })
+          .filter((a): a is NonNullable<typeof a> => a !== null);
+        if (sanitizedAddons.length > 0) {
+          await supabaseAdmin.from("menu_addons").insert(sanitizedAddons);
         }
       }
     }

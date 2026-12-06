@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
-import { getStaffSessionFromRequest, isDirectBrowserDocumentRequest, directBrowserBlockedResponse } from "@/lib/auth/staff-session";
+import { getStaffSessionFromRequest, isDirectBrowserDocumentRequest, directBrowserBlockedResponse, verifyStaffCsrfOrigin } from "@/lib/auth/staff-session";
 import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 import { sanitizeText, sanitizePhone, safeServerError, isValidUuid, escapeLikePattern } from "@/lib/security/sanitize";
 import {
@@ -740,6 +740,9 @@ export async function GET(req: NextRequest) {
     }
 
     if (!session && singleOrderId) {
+      if (!isValidUuid(singleOrderId)) {
+        return NextResponse.json({ error: "Valid orderId UUID is required" }, { status: 400 });
+      }
       const ip = getClientIp(req);
       const rl = checkRateLimit(`get-order:${ip}`, 60, 60 * 1000);
       if (!rl.allowed) {
@@ -761,10 +764,7 @@ export async function GET(req: NextRequest) {
       .order("created_at", { ascending: false });
 
     if (!session && singleOrderId) {
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(singleOrderId);
-      query = isUuid
-        ? query.eq("id", singleOrderId).limit(1)
-        : query.eq("order_number", singleOrderId).limit(1);
+      query = query.eq("id", singleOrderId).limit(1);
     } else {
       query = query.limit(250);
     }
@@ -840,16 +840,45 @@ export async function GET(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
+    const csrfErr = verifyStaffCsrfOrigin(req);
+    if (csrfErr) return csrfErr;
+
     const session = getStaffSessionFromRequest(req);
     if (!session) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
 
+    const ip = getClientIp(req);
+    const rl = checkRateLimit(`orders-patch:${ip}`, 120, 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Please wait a moment." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+      );
+    }
+
     const body = await req.json();
     const { orderId, status, paymentStatus, paymentMethod } = body;
 
-    if (!orderId) {
+    if (!orderId || typeof orderId !== "string") {
       return NextResponse.json({ error: "orderId is required" }, { status: 400 });
+    }
+
+    const ALLOWED_ORDER_STATUSES = new Set(["NEW", "ACCEPTED", "PREPARING", "READY", "SERVED", "COMPLETED", "CANCELLED"]);
+    const ALLOWED_PAYMENT_STATUSES = new Set(["PENDING", "PAID", "FAILED", "REFUNDED", "CANCELLED"]);
+
+    if (status !== undefined) {
+      const rawStatusUpper = String(status).trim().toUpperCase();
+      if (rawStatusUpper !== "RECEIVED" && rawStatusUpper !== "CANCELED" && !ALLOWED_ORDER_STATUSES.has(rawStatusUpper)) {
+        return NextResponse.json({ error: "Invalid order status value." }, { status: 400 });
+      }
+    }
+
+    if (paymentStatus !== undefined) {
+      const rawPayUpper = String(paymentStatus).trim().toUpperCase();
+      if (rawPayUpper !== "CANCELED" && !ALLOWED_PAYMENT_STATUSES.has(rawPayUpper)) {
+        return NextResponse.json({ error: "Invalid payment status value." }, { status: 400 });
+      }
     }
 
     const normalizedNextStatus = status ? normalizeOrderStatus(status) : null;
@@ -870,7 +899,7 @@ export async function PATCH(req: NextRequest) {
     };
 
     if (status) {
-      updates.status = normalizeOrderStatus(status);
+      updates.status = normalizedNextStatus;
     }
 
     if (paymentStatus) {
@@ -890,14 +919,31 @@ export async function PATCH(req: NextRequest) {
       });
     }
 
-    // Match by UUID id if valid UUID format, otherwise match by human order_number
-    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderId);
+    // Match by UUID id if valid UUID format, otherwise match by sanitized human order_number
+    const cleanOrderId = sanitizeText(orderId, 80);
+    const isUuid = isValidUuid(cleanOrderId);
+
+    // Prevent non-SuperAdmin (kitchen) from re-opening completed or cancelled orders
+    if (session.role !== "superadmin" && normalizedNextStatus && normalizedNextStatus !== "COMPLETED") {
+      const { data: existingState } = await (isUuid
+        ? supabaseAdmin.from("orders").select("status").eq("id", cleanOrderId)
+        : supabaseAdmin.from("orders").select("status").eq("order_number", cleanOrderId)
+      ).maybeSingle();
+
+      const currentOrdSt = existingState ? normalizeOrderStatus(existingState.status) : null;
+      if (currentOrdSt === "COMPLETED" || currentOrdSt === "CANCELLED") {
+        return NextResponse.json(
+          { error: "Forbidden: Only SuperAdmin can re-open completed or cancelled orders" },
+          { status: 403 }
+        );
+      }
+    }
 
     // When cancelling an order, also move unpaid PENDING/FAILED payment status to CANCELLED
     if (normalizedNextStatus === "CANCELLED" && !paymentStatus) {
       const { data: currentOrder } = await (isUuid
-        ? supabaseAdmin.from("orders").select("payment_status").eq("id", orderId)
-        : supabaseAdmin.from("orders").select("payment_status").eq("order_number", orderId)
+        ? supabaseAdmin.from("orders").select("payment_status").eq("id", cleanOrderId)
+        : supabaseAdmin.from("orders").select("payment_status").eq("order_number", cleanOrderId)
       ).maybeSingle();
 
       const currentPaySt = normalizePaymentStatus(currentOrder?.payment_status);
@@ -907,15 +953,19 @@ export async function PATCH(req: NextRequest) {
     }
 
     const query = isUuid
-      ? supabaseAdmin.from("orders").update(updates).eq("id", orderId)
-      : supabaseAdmin.from("orders").update(updates).eq("order_number", orderId);
+      ? supabaseAdmin.from("orders").update(updates).eq("id", cleanOrderId)
+      : supabaseAdmin.from("orders").update(updates).eq("order_number", cleanOrderId);
 
     const { data, error } = await query.select().maybeSingle();
 
     if (error) {
       console.warn("Could not update order in Supabase:", error.message);
       // Still return success for local mock orders so UI buttons remain responsive
-      return NextResponse.json({ success: true, warning: error.message, updates });
+      return NextResponse.json({
+        success: true,
+        warning: safeServerError(error, "Could not update order in database"),
+        updates,
+      });
     }
 
     // Also sync the payments table so payments ledger immediately reflects status/cancellations
@@ -963,12 +1013,24 @@ export async function PATCH(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
+    const csrfErr = verifyStaffCsrfOrigin(req);
+    if (csrfErr) return csrfErr;
+
     const session = getStaffSessionFromRequest(req);
     if (!session) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
     if (session.role !== "superadmin") {
       return NextResponse.json({ error: "Forbidden: SuperAdmin access required" }, { status: 403 });
+    }
+
+    const ip = getClientIp(req);
+    const rl = checkRateLimit(`orders-delete:${ip}`, 30, 5 * 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Please wait a moment." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+      );
     }
 
     const { searchParams } = new URL(req.url);
@@ -1015,8 +1077,8 @@ export async function DELETE(req: NextRequest) {
         message: "All orders and payments purged successfully.",
         purgedPayments: pIds.length,
         purgedOrders: oIds.length,
-        paymentError: pErr?.message || null,
-        orderError: oErr?.message || null,
+        paymentError: pErr ? safeServerError(pErr, "Failed to delete payments") : null,
+        orderError: oErr ? safeServerError(oErr, "Failed to delete orders") : null,
       });
     }
 

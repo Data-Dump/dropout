@@ -4,7 +4,9 @@ import {
   getStaffSessionFromRequest,
   isDirectBrowserDocumentRequest,
   directBrowserBlockedResponse,
+  verifyStaffCsrfOrigin,
 } from "@/lib/auth/staff-session";
+import { checkRateLimit, getClientIp } from "@/lib/security/rate-limit";
 import { safeServerError } from "@/lib/security/sanitize";
 
 export const dynamic = "force-dynamic";
@@ -62,12 +64,24 @@ export async function PATCH(req: NextRequest) {
       return directBrowserBlockedResponse();
     }
 
+    const csrfErr = verifyStaffCsrfOrigin(req);
+    if (csrfErr) return csrfErr;
+
     const session = getStaffSessionFromRequest(req);
     if (!session) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
     if (session.role !== "superadmin") {
       return NextResponse.json({ error: "Forbidden: SuperAdmin access required" }, { status: 403 });
+    }
+
+    const ip = getClientIp(req);
+    const rl = checkRateLimit(`settings-patch:${ip}`, 30, 5 * 60 * 1000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests. Please wait a moment." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+      );
     }
 
     const body = await req.json();
@@ -98,7 +112,7 @@ export async function PATCH(req: NextRequest) {
         .eq("id", existing.id);
 
       if (error) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+        return NextResponse.json({ error: safeServerError(error, "Failed to update settings") }, { status: 500 });
       }
     } else {
       const { error } = await supabaseAdmin.from("cafe_settings").insert({
@@ -107,7 +121,7 @@ export async function PATCH(req: NextRequest) {
       });
 
       if (error) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
+        return NextResponse.json({ error: safeServerError(error, "Failed to update settings") }, { status: 500 });
       }
     }
 

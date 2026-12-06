@@ -8,7 +8,7 @@ import { Navbar } from "@/components/common/navbar";
 import { Footer } from "@/components/common/footer";
 import { DietBadge } from "@/components/ui/diet-badge";
 import { Badge } from "@/components/ui/badge";
-import { formatCurrency, isTakeawayTable, normalizePaymentStatus } from "@/lib/utils";
+import { formatCurrency, normalizePaymentStatus } from "@/lib/utils";
 import { Order } from "@/types";
 import { initiateRazorpayPayment } from "@/lib/payments/razorpay-client";
 import {
@@ -27,7 +27,6 @@ import {
   CreditCard,
   ShieldCheck,
   AlertTriangle,
-  Package,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -232,7 +231,6 @@ export default function OrderTrackingPage() {
     );
   }
 
-  const isTakeaway = isTakeawayTable(order.tableNumber);
   const tableSlug = order.tableNumber.toLowerCase().replace(/\s+/g, "");
   const paymentStatus = normalizePaymentStatus(order.paymentStatus);
   const isPaid = paymentStatus === "PAID";
@@ -240,17 +238,17 @@ export default function OrderTrackingPage() {
 
   return (
     <div className="min-h-screen bg-background flex flex-col">
-      <Navbar mode={isTakeaway ? "takeaway" : "dine_in"} />
+      <Navbar />
 
       <main className="container max-w-lg mx-auto px-4 py-6 sm:py-8 space-y-5 flex-1">
         {/* Navigation Bar */}
         <div className="flex items-center justify-between">
           <Link
-            href={isTakeaway ? "/takeaway" : `/table/${tableSlug}`}
+            href={`/table/${tableSlug}`}
             className="inline-flex items-center gap-1.5 text-xs font-bold text-muted-foreground hover:text-foreground transition-colors"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            <span>{isTakeaway ? "Order more Takeaway" : `Order more for ${order.tableNumber}`}</span>
+            <span>Order more for {order.tableNumber}</span>
           </Link>
 
           <button
@@ -278,7 +276,7 @@ export default function OrderTrackingPage() {
 
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white text-foreground font-black text-xs shadow-xs border border-emerald-200/80">
             <MapPin className="h-3.5 w-3.5 text-primary" />
-            <span>{isTakeaway ? "Takeaway Order (Self-Pickup)" : `Dining At ${order.tableNumber}`}</span>
+            <span>Dining At {order.tableNumber}</span>
           </div>
 
           <p className="text-xs text-muted-foreground max-w-xs mx-auto pt-1">
@@ -309,30 +307,6 @@ export default function OrderTrackingPage() {
           </div>
         )}
 
-        {/* Takeaway Polite Pickup Caution (highlighted after confirmation) */}
-        {isTakeaway && (isPaid || isCounter) && (
-          <div className="rounded-2xl border-2 border-amber-300 bg-amber-50/90 p-4 shadow-xs flex items-start gap-3 animate-in fade-in slide-in-from-top-2 duration-500">
-            <div className="h-9 w-9 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-2xs">
-              <Package className="h-5 w-5" />
-            </div>
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h4 className="font-black text-xs sm:text-sm text-amber-950">
-                  Please Collect Your Takeaway On Time
-                </h4>
-                {isPaid && (
-                  <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-900 font-bold text-[10px] uppercase tracking-wider animate-pulse">
-                    Pickup Notice
-                  </span>
-                )}
-              </div>
-              <p className="text-[11px] sm:text-xs text-amber-900/90 leading-relaxed">
-                Your order will be freshly prepared, carefully packed, and placed at our pickup counter. We kindly request you to arrive on time so you enjoy it fresh &amp; warm — please note that DROPOUT Cafe is not responsible for any change in freshness, warmth, or quality if pickup is delayed.
-              </p>
-            </div>
-          </div>
-        )}
-
         {/* 2. Pay at Counter - McDonald's / Starbucks Token Rule */}
         {!isPaid && isCounter && (
           <div className="rounded-3xl border-2 border-amber-500/40 bg-amber-50/60 dark:bg-amber-950/20 p-5 sm:p-6 shadow-sm space-y-4">
@@ -343,7 +317,7 @@ export default function OrderTrackingPage() {
                 </div>
                 <div>
                   <span className="text-[10px] font-black uppercase tracking-wider text-amber-800 dark:text-amber-300 block">
-                    {isTakeaway ? "Takeaway Pickup Token" : "Dining Token"}
+                    Dining Token
                   </span>
                   <h3 className="text-xl font-black text-amber-950 dark:text-amber-100">
                     Token #{order.orderNumber}

@@ -18,7 +18,6 @@ export function Footer() {
           {/* Links */}
           <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs">
             <Link href="/" className="hover:text-white transition-colors">Menu</Link>
-            <Link href="/takeaway" className="hover:text-white transition-colors">Takeaway</Link>
             <Link href="/about-us" className="hover:text-white transition-colors">About</Link>
             <Link href="/contact-us" className="hover:text-white transition-colors">Contact</Link>
             <Link href="/terms-and-conditions" className="hover:text-white transition-colors">Terms</Link>

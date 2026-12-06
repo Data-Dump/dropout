@@ -47,13 +47,7 @@ export const DROPOUT_TABLES = [
   "Table 10",
 ] as const;
 
-export const TAKEAWAY_TABLE = "Takeaway" as const;
-
 export type TableNumber = string;
-
-export function isTakeawayTable(table?: string | null): boolean {
-  return (table || "").trim().toLowerCase() === "takeaway";
-}
 
 export function normalizeTableNumber(rawTable: string | null | undefined): TableNumber | null {
   if (!rawTable) return null;
@@ -123,28 +117,6 @@ export function getItemParcelChargeRupees(name?: string, categoryName?: string, 
  */
 export function getItemParcelChargePaise(name?: string, categoryName?: string, categoryId?: string): number {
   return isPizzaItem(name, categoryName, categoryId) ? 1500 : 1000;
-}
-
-/**
- * Flat order-level parcel charge in rupees for Takeaway orders:
- * ₹15 flat if any item in the order is a pizza, otherwise ₹10 flat.
- */
-export function getTakeawayFlatParcelChargeRupees(
-  items: Array<{ name?: string; categoryName?: string; categoryId?: string }>
-): number {
-  if (!items || items.length === 0) return 0;
-  return items.some((it) => isPizzaItem(it.name, it.categoryName, it.categoryId)) ? 15 : 10;
-}
-
-/**
- * Flat order-level parcel charge in paise for Takeaway orders:
- * 1500 paise (₹15) flat if any item is a pizza, otherwise 1000 paise (₹10) flat.
- */
-export function getTakeawayFlatParcelChargePaise(
-  items: Array<{ name?: string; categoryName?: string; categoryId?: string }>
-): number {
-  if (!items || items.length === 0) return 0;
-  return items.some((it) => isPizzaItem(it.name, it.categoryName, it.categoryId)) ? 1500 : 1000;
 }
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;

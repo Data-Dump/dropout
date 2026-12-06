@@ -17,7 +17,7 @@ import {
   StaffMember,
   TableState,
 } from "@/types";
-import { DROPOUT_TABLES, TableNumber, normalizeTableNumber, isTakeawayTable, paiseToRupees, normalizeOrderStatus, normalizePaymentStatus, getItemParcelChargeRupees, getTakeawayFlatParcelChargeRupees } from "@/lib/utils";
+import { DROPOUT_TABLES, TableNumber, normalizeTableNumber, paiseToRupees, normalizeOrderStatus, normalizePaymentStatus, getItemParcelChargeRupees } from "@/lib/utils";
 import { CAFE_DETAILS, MOCK_CATEGORIES, MOCK_MENU_ITEMS } from "@/lib/data/mock-menu";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { playNewOrderChime } from "@/lib/audio";
@@ -66,13 +66,11 @@ interface RestaurantContextType {
     quantity?: number,
     selectedAddOns?: AddOnOption[],
     specialInstructions?: string,
-    selectedVariant?: MenuItemVariant,
-    isParcel?: boolean
+    selectedVariant?: MenuItemVariant
   ) => void;
   removeFromCart: (cartItemId: string) => void;
   updateQuantity: (cartItemId: string, quantity: number) => void;
   toggleCartItemParcel: (cartItemId: string) => void;
-  setAllCartItemsParcel: (enabled: boolean) => void;
   clearCart: () => void;
   cartCount: number;
   cartSubtotal: number;
@@ -868,13 +866,11 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     qtyToAdd = 1,
     selectedAddOns: AddOnOption[] = [],
     specialInstructions?: string,
-    selectedVariant?: MenuItemVariant,
-    isParcel?: boolean
+    selectedVariant?: MenuItemVariant
   ) => {
     const basePrice = selectedVariant ? selectedVariant.price : item.price;
     const addOnsTotal = selectedAddOns.reduce((sum, a) => sum + a.price, 0);
     const unitPrice = basePrice + addOnsTotal;
-    const effectiveParcel = Boolean(isParcel);
 
     const variantKey = selectedVariant ? selectedVariant.id : "none";
     const addOnsKey = selectedAddOns
@@ -895,17 +891,13 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
           c.menuItem.id === item.id &&
           cVariantKey === variantKey &&
           cAddOnsKey === addOnsKey &&
-          cInstructionsKey === instructionsKey &&
-          Boolean(c.isParcel) === effectiveParcel
+          cInstructionsKey === instructionsKey
         );
       });
 
       if (existingIndex > -1) {
         const updated = [...prevCart];
-        updated[existingIndex] = {
-          ...updated[existingIndex],
-          quantity: updated[existingIndex].quantity + qtyToAdd,
-        };
+        updated[existingIndex].quantity += qtyToAdd;
         return updated;
       }
 
@@ -919,7 +911,6 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
           selectedAddOns: selectedAddOns.length > 0 ? selectedAddOns : undefined,
           specialInstructions: specialInstructions?.trim() || undefined,
           unitPrice,
-          isParcel: effectiveParcel || undefined,
         },
       ];
     });
@@ -953,14 +944,6 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     );
   };
 
-  const setAllCartItemsParcel = (enabled: boolean) => {
-    setCart((prev) => {
-      const needsChange = prev.some((item) => Boolean(item.isParcel) !== enabled);
-      if (!needsChange) return prev;
-      return prev.map((item) => ({ ...item, isParcel: enabled || undefined }));
-    });
-  };
-
   // Cart calculations
   const cartCount = useMemo(() => {
     return cart.reduce((sum, item) => sum + item.quantity, 0);
@@ -974,12 +957,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     return Math.round(cartSubtotal * CAFE_DETAILS.gstRate * 100) / 100;
   }, [cartSubtotal]);
 
-  const isTakeawayPath = pathname?.startsWith("/takeaway") || false;
-
   const cartPackingCharges = useMemo(() => {
-    if (isTakeawayPath) {
-      return getTakeawayFlatParcelChargeRupees(cart.map((item) => item.menuItem));
-    }
     return cart.reduce((sum, item) => {
       if (!item.isParcel) return sum;
       const perUnit = getItemParcelChargeRupees(
@@ -989,7 +967,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
       );
       return sum + perUnit * item.quantity;
     }, 0);
-  }, [cart, isTakeawayPath]);
+  }, [cart]);
 
   const cartTotal = useMemo(() => {
     return Math.round(cartSubtotal + cartTax + cartPackingCharges);
@@ -999,7 +977,6 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
   const placeOrder = async (params: PlaceOrderParams): Promise<Order> => {
     // 1. Post to validated server-side order API (which recalculates all amounts strictly in integer paise)
     try {
-      const isTakeawayOrder = isTakeawayTable(params.tableNumber);
       const payload = {
         tableNumber: params.tableNumber,
         paymentMethod: params.paymentMethod,
@@ -1018,7 +995,7 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
           specialInstructions: c.specialInstructions,
           isCombo: c.menuItem.isCombo,
           comboIncludes: c.menuItem.comboIncludes,
-          isParcel: isTakeawayOrder ? false : Boolean(c.isParcel),
+          isParcel: Boolean(c.isParcel),
         })),
       };
 
@@ -1072,7 +1049,6 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
     const nextSeq = maxSeq + 1;
     const orderNumber = `${prefix}${String(nextSeq).padStart(3, "0")}`;
 
-    const isTakeawayFallback = isTakeawayTable(params.tableNumber);
     const orderItems = cart.map((c) => ({
       id: `oi-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       menuItemId: c.menuItem.id,
@@ -1085,8 +1061,8 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
       specialInstructions: c.specialInstructions,
       isCombo: c.menuItem.isCombo,
       comboIncludes: c.menuItem.comboIncludes,
-      isParcel: isTakeawayFallback ? false : Boolean(c.isParcel),
-      parcelCharge: !isTakeawayFallback && c.isParcel
+      isParcel: Boolean(c.isParcel),
+      parcelCharge: c.isParcel
         ? getItemParcelChargeRupees(c.menuItem.name, c.menuItem.categoryName, c.menuItem.categoryId) * c.quantity
         : 0,
     }));
@@ -1758,7 +1734,6 @@ export function RestaurantProvider({ children }: { children: React.ReactNode }) 
         removeFromCart,
         updateQuantity,
         toggleCartItemParcel,
-        setAllCartItemsParcel,
         clearCart,
         cartCount,
         cartSubtotal,

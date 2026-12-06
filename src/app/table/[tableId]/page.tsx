@@ -1,9 +1,9 @@
 "use client";
 
 import React, { useEffect, useState, useMemo } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams } from "next/navigation";
 import Link from "next/link";
-import { normalizeTableNumber, isTakeawayTable, formatCurrency } from "@/lib/utils";
+import { normalizeTableNumber, formatCurrency } from "@/lib/utils";
 import { useRestaurant } from "@/lib/store/restaurant-store";
 import { Navbar } from "@/components/common/navbar";
 import { Footer } from "@/components/common/footer";
@@ -17,14 +17,7 @@ import { toast } from "sonner";
 
 export default function TableLandingPage() {
   const params = useParams();
-  const router = useRouter();
   const rawTableId = decodeURIComponent((params?.tableId as string) || "").trim();
-
-  useEffect(() => {
-    if (isTakeawayTable(rawTableId)) {
-      router.replace("/takeaway");
-    }
-  }, [rawTableId, router]);
 
   const {
     tables,

@@ -11,7 +11,7 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { formatCurrency, getItemParcelChargeRupees, TAKEAWAY_TABLE } from "@/lib/utils";
+import { formatCurrency, getItemParcelChargeRupees } from "@/lib/utils";
 import { useRestaurant } from "@/lib/store/restaurant-store";
 import { PaymentMethod } from "@/types";
 import { initiateRazorpayPayment } from "@/lib/payments/razorpay-client";
@@ -31,17 +31,15 @@ import {
   Receipt,
   Ticket,
   AlertTriangle,
-  Package,
 } from "lucide-react";
 import { toast } from "sonner";
 
 interface CheckoutModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  isTakeaway?: boolean;
 }
 
-export function CheckoutModal({ open, onOpenChange, isTakeaway = false }: CheckoutModalProps) {
+export function CheckoutModal({ open, onOpenChange }: CheckoutModalProps) {
   const router = useRouter();
   const {
     selectedTable,
@@ -64,19 +62,12 @@ export function CheckoutModal({ open, onOpenChange, isTakeaway = false }: Checko
 
   const { report: compatReport, refresh: refreshCompat } = useBrowserCompatibility();
   const isOnlinePaymentCompatible = compatReport ? compatReport.isCompatible : true;
-  const effectiveTable = isTakeaway ? TAKEAWAY_TABLE : selectedTable;
 
   useEffect(() => {
-    if (isTakeaway) {
-      if (paymentMethod !== "upi_online") {
-        setPaymentMethod("upi_online");
-      }
-      return;
-    }
     if (compatReport && !compatReport.isCompatible && paymentMethod === "upi_online") {
       setPaymentMethod("counter");
     }
-  }, [compatReport, paymentMethod, isTakeaway]);
+  }, [compatReport, paymentMethod]);
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,8 +75,7 @@ export function CheckoutModal({ open, onOpenChange, isTakeaway = false }: Checko
       toast.error("We are wrapping up for the day and won't be taking online orders right now.");
       return;
     }
-    const activePaymentMethod: PaymentMethod = isTakeaway ? "upi_online" : paymentMethod;
-    if (activePaymentMethod === "upi_online") {
+    if (paymentMethod === "upi_online") {
       const latestCompat = refreshCompat();
       if (!latestCompat.isCompatible) {
         setShowBrowserGuide(true);
@@ -93,7 +83,7 @@ export function CheckoutModal({ open, onOpenChange, isTakeaway = false }: Checko
         return;
       }
     }
-    if (!effectiveTable) {
+    if (!selectedTable) {
       toast.error("Please select a dining table before placing your order.");
       return;
     }
@@ -119,8 +109,8 @@ export function CheckoutModal({ open, onOpenChange, isTakeaway = false }: Checko
       const idempotencyKey = `drp_idem_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
 
       const order = await placeOrder({
-        tableNumber: effectiveTable,
-        paymentMethod: activePaymentMethod,
+        tableNumber: selectedTable,
+        paymentMethod,
         customerName: trimmedName,
         customerPhone: cleanPhone,
         notes: notes.trim() || undefined,
@@ -128,21 +118,19 @@ export function CheckoutModal({ open, onOpenChange, isTakeaway = false }: Checko
       });
 
       // If paying Online via UPI
-      if (activePaymentMethod === "upi_online") {
+      if (paymentMethod === "upi_online") {
         toast.info("Opening secure UPI checkout...");
 
         await initiateRazorpayPayment({
           amountPaise: Math.round(cartTotal * 100),
           orderId: order.id,
-          tableNumber: effectiveTable,
+          tableNumber: selectedTable,
           customerName: trimmedName,
           customerPhone: cleanPhone,
           onSuccess: async () => {
             updatePaymentStatus(order.id, "PAID", { localOnly: true });
             toast.success(`Order #${order.orderNumber} paid & confirmed!`, {
-              description: isTakeaway
-                ? "Your food will be prepared & packed. Kindly collect on time so it stays fresh!"
-                : `Delivering directly to ${order.tableNumber}`,
+              description: `Delivering directly to ${order.tableNumber}`,
             });
             onOpenChange(false);
             router.push(`/order/${order.id}`);
@@ -167,9 +155,7 @@ export function CheckoutModal({ open, onOpenChange, isTakeaway = false }: Checko
 
       // Pay at counter flow
       toast.success(`Order #${order.orderNumber} placed successfully!`, {
-        description: isTakeaway
-          ? "Takeaway pickup token ready. Kindly pay at the counter & collect on time."
-          : `Delivering directly to ${order.tableNumber}`,
+        description: `Delivering directly to ${order.tableNumber}`,
       });
 
       onOpenChange(false);
@@ -204,8 +190,8 @@ export function CheckoutModal({ open, onOpenChange, isTakeaway = false }: Checko
                 />
               </div>
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-primary text-primary-foreground font-black text-xs uppercase tracking-wider shadow-xs">
-                {isTakeaway ? <Package className="h-3.5 w-3.5" /> : <MapPin className="h-3.5 w-3.5" />}
-                {isTakeaway ? "Takeaway • Parcel" : selectedTable}
+                <MapPin className="h-3.5 w-3.5" />
+                {selectedTable}
               </span>
             </div>
             <span className="text-xs text-muted-foreground font-semibold">
@@ -213,12 +199,10 @@ export function CheckoutModal({ open, onOpenChange, isTakeaway = false }: Checko
             </span>
           </div>
           <DialogTitle className="text-xl font-black mt-2 tracking-tight text-foreground">
-            {isTakeaway ? "Review & Place Takeaway Order" : "Review & Place Order"}
+            Review & Place Order
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
-            {isTakeaway
-              ? "Your takeaway order will be packed fresh with parcel charges included."
-              : `Your order will be prepared immediately for ${selectedTable}.`}
+            Your order will be prepared immediately for {selectedTable}.
           </DialogDescription>
         </DialogHeader>
 
@@ -233,7 +217,7 @@ export function CheckoutModal({ open, onOpenChange, isTakeaway = false }: Checko
 
             <div className="space-y-2 divide-y divide-border/40 text-xs">
               {cart.map((item) => {
-                const parcelCharge = !isTakeaway && item.isParcel
+                const parcelCharge = item.isParcel
                   ? getItemParcelChargeRupees(
                       item.menuItem.name,
                       item.menuItem.categoryName,
@@ -247,7 +231,7 @@ export function CheckoutModal({ open, onOpenChange, isTakeaway = false }: Checko
                       <span className="font-semibold text-foreground">
                         {item.quantity}x {item.menuItem.name}
                       </span>
-                      {!isTakeaway && item.isParcel && (
+                      {item.isParcel && (
                         <span className="px-1.5 py-0.5 rounded bg-primary/10 text-primary text-[10px] font-bold">
                           Parcel (+{formatCurrency(parcelCharge)})
                         </span>
@@ -282,9 +266,7 @@ export function CheckoutModal({ open, onOpenChange, isTakeaway = false }: Checko
               )}
               {cartPackingCharges > 0 && (
                 <div className="flex justify-between text-primary font-medium">
-                  <span>
-                    {isTakeaway ? "Takeaway Parcel Charge (Flat)" : "Packing Charges (Parcel)"}
-                  </span>
+                  <span>Packing Charges (Parcel)</span>
                   <span className="font-bold">{formatCurrency(cartPackingCharges)}</span>
                 </div>
               )}
@@ -306,7 +288,7 @@ export function CheckoutModal({ open, onOpenChange, isTakeaway = false }: Checko
           {/* Payment Method Selection */}
           <div className="space-y-2">
             <label className="text-xs font-bold text-foreground uppercase tracking-wider block">
-              {isTakeaway ? "Payment Option (Online Only)" : "Choose Payment Option"}
+              Choose Payment Option
             </label>
 
             {compatReport && !isOnlinePaymentCompatible && (
@@ -316,9 +298,7 @@ export function CheckoutModal({ open, onOpenChange, isTakeaway = false }: Checko
                   <div className="space-y-0.5">
                     <p className="font-bold">Online payments disabled in this browser</p>
                     <p className="text-[11px] text-amber-900">
-                      {isTakeaway
-                        ? `Open in ${compatReport.os === "android" ? "Chrome" : compatReport.os === "ios" ? "Safari" : "a recommended browser"} to complete online UPI payment for takeaway.`
-                        : `Open in ${compatReport.os === "android" ? "Chrome" : compatReport.os === "ios" ? "Safari" : "a recommended browser"} for UPI, or use Pay at Counter.`}
+                      Open in {compatReport.os === "android" ? "Chrome" : compatReport.os === "ios" ? "Safari" : "a recommended browser"} for UPI, or use Pay at Counter.
                     </p>
                   </div>
                 </div>
@@ -332,7 +312,7 @@ export function CheckoutModal({ open, onOpenChange, isTakeaway = false }: Checko
               </div>
             )}
 
-            <div className={`grid grid-cols-1 ${isTakeaway ? "" : "sm:grid-cols-2"} gap-2.5`}>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {/* Pay Online via UPI */}
               <button
                 type="button"
@@ -362,31 +342,29 @@ export function CheckoutModal({ open, onOpenChange, isTakeaway = false }: Checko
                 </p>
               </button>
 
-              {/* Pay at Counter (Dine-in only; Takeaway requires online payment) */}
-              {!isTakeaway && (
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod("counter")}
-                  className={`flex flex-col p-3.5 rounded-xl border text-left transition-all relative ${
-                    paymentMethod === "counter"
-                      ? "border-primary bg-primary/5 ring-1 ring-primary shadow-xs"
-                      : "border-border/80 bg-card hover:bg-muted/40"
-                  }`}
-                >
-                  <div className="flex items-center justify-between w-full mb-1">
-                    <div className="flex items-center gap-1.5">
-                      <Ticket className="h-4 w-4 text-primary" />
-                      <span className="font-bold text-xs sm:text-sm text-foreground">Pay at Counter</span>
-                    </div>
-                    {paymentMethod === "counter" && (
-                      <CheckCircle2 className="h-4 w-4 text-primary" />
-                    )}
+              {/* Pay at Counter */}
+              <button
+                type="button"
+                onClick={() => setPaymentMethod("counter")}
+                className={`flex flex-col p-3.5 rounded-xl border text-left transition-all relative ${
+                  paymentMethod === "counter"
+                    ? "border-primary bg-primary/5 ring-1 ring-primary shadow-xs"
+                    : "border-border/80 bg-card hover:bg-muted/40"
+                }`}
+              >
+                <div className="flex items-center justify-between w-full mb-1">
+                  <div className="flex items-center gap-1.5">
+                    <Ticket className="h-4 w-4 text-primary" />
+                    <span className="font-bold text-xs sm:text-sm text-foreground">Pay at Counter</span>
                   </div>
-                  <p className="text-[11px] text-muted-foreground leading-relaxed">
-                    Get Token number. Pay via Cash or UPI at the billing desk.
-                  </p>
-                </button>
-              )}
+                  {paymentMethod === "counter" && (
+                    <CheckCircle2 className="h-4 w-4 text-primary" />
+                  )}
+                </div>
+                <p className="text-[11px] text-muted-foreground leading-relaxed">
+                  Get Token number. Pay via Cash or UPI at the billing desk.
+                </p>
+              </button>
             </div>
           </div>
 
@@ -431,15 +409,11 @@ export function CheckoutModal({ open, onOpenChange, isTakeaway = false }: Checko
           <div className="space-y-1.5">
             <div className="flex items-center gap-1.5 text-xs font-bold text-foreground">
               <FileText className="h-3.5 w-3.5 text-muted-foreground" />
-              <span>{isTakeaway ? "Pickup / Kitchen Notes (Optional)" : "Dining Notes / Request (Optional)"}</span>
+              <span>Dining Notes / Request (Optional)</span>
             </div>
             <input
               type="text"
-              placeholder={
-                isTakeaway
-                  ? "e.g. Pickup in 15 mins, extra ketchup, less spicy..."
-                  : "e.g. Please bring glasses with water, dining with kids..."
-              }
+              placeholder="e.g. Please bring glasses with water, dining with kids..."
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               className="w-full rounded-xl border border-input bg-background px-3 py-2 text-xs placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary"
@@ -455,22 +429,10 @@ export function CheckoutModal({ open, onOpenChange, isTakeaway = false }: Checko
             )}
             <p className="text-[11px] text-muted-foreground">
               {paymentMethod === "counter"
-                ? isTakeaway
-                  ? "You will get a Takeaway Pickup Token. Show it at the counter and pay via Cash or UPI when picking up your parcel."
-                  : "You will get a Dining Token. Show it at the counter and pay via Cash or UPI so cooking can begin."
+                ? "You will get a Dining Token. Show it at the counter and pay via Cash or UPI so cooking can begin."
                 : "Pay online via UPI for instant verification and direct routing to the kitchen."}
             </p>
           </div>
-
-          {/* Polite Takeaway Pickup Notice */}
-          {isTakeaway && (
-            <div className="p-3 rounded-xl bg-amber-50/80 border border-amber-200 text-xs flex items-start gap-2.5">
-              <Package className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
-              <p className="text-[11px] text-amber-950 leading-relaxed">
-                <strong>Friendly Pickup Note:</strong> Your food will be freshly prepared, packed, and placed at our counter. We kindly request you to collect it on time — DROPOUT Cafe cannot be held responsible for temperature or quality changes if pickup is delayed.
-              </p>
-            </div>
-          )}
 
           {/* Wrapping Up Notice */}
           {!isOrderingEnabled && (

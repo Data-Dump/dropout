@@ -18,6 +18,7 @@ export function Footer() {
           {/* Links */}
           <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs">
             <Link href="/" className="hover:text-white transition-colors">Menu</Link>
+            <Link href="/takeaway" className="hover:text-white transition-colors">Takeaway</Link>
             <Link href="/about-us" className="hover:text-white transition-colors">About</Link>
             <Link href="/contact-us" className="hover:text-white transition-colors">Contact</Link>
             <Link href="/terms-and-conditions" className="hover:text-white transition-colors">Terms</Link>
@@ -33,6 +34,16 @@ export function Footer() {
               <a href="tel:+919001334005" className="hover:text-white transition-colors">+91 90013 34005</a>
             </p>
             <p className="text-stone-600">{CAFE_DETAILS.openingHours} daily</p>
+            <p>
+              <a
+                href={CAFE_DETAILS.instagramUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-stone-400 hover:text-white transition-colors"
+              >
+                Instagram: {CAFE_DETAILS.instagram}
+              </a>
+            </p>
           </div>
         </div>
 

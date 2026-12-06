@@ -9,7 +9,8 @@ export const CAFE_DETAILS = {
   city: "Rajasthan 302026",
   phones: ["+91 83878 98080", "+91 90013 34005"],
   phone: "+91 83878 98080, +91 90013 34005",
-  instagram: "@dropoutcafe.in",
+  instagram: "@drop_out_cafe_jklu_80",
+  instagramUrl: "https://www.instagram.com/drop_out_cafe_jklu_80/",
   openingHours: "9:00 AM – 11:30 PM",
 };
 

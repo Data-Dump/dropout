@@ -66,7 +66,7 @@ export default function ContactUsPage() {
             <div className="flex items-center gap-3 p-3.5 rounded-xl border border-border/80 bg-background/60 text-sm">
               <InstagramIcon className="h-4 w-4 text-primary shrink-0" />
               <a
-                href={`https://instagram.com/${CAFE_DETAILS.instagram.replace("@", "")}`}
+                href={CAFE_DETAILS.instagramUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="font-semibold text-foreground hover:text-primary transition-colors"

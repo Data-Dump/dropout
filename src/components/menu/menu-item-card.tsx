@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import Image from "next/image";
 import { MenuItem } from "@/types";
-import { formatCurrency, getItemParcelChargeRupees } from "@/lib/utils";
+import { formatCurrency } from "@/lib/utils";
 import { DietBadge } from "@/components/ui/diet-badge";
 import { Badge } from "@/components/ui/badge";
 import { useRestaurant } from "@/lib/store/restaurant-store";
@@ -12,18 +12,12 @@ import { Plus, Minus, Sparkles, SlidersHorizontal } from "lucide-react";
 interface MenuItemCardProps {
   item: MenuItem;
   onOpenDetails: (item: MenuItem) => void;
-  isTakeaway?: boolean;
 }
 
-export function MenuItemCard({ item, onOpenDetails, isTakeaway = false }: MenuItemCardProps) {
+export function MenuItemCard({ item, onOpenDetails }: MenuItemCardProps) {
   const { cart, addToCart, updateQuantity } = useRestaurant();
   const [imgError, setImgError] = useState(false);
   const imageSrc = imgError || !item.imageUrl ? "/logo.png" : item.imageUrl;
-  const parcelRate = isTakeaway
-    ? getItemParcelChargeRupees(item.name, item.categoryName, item.categoryId)
-    : 0;
-  const displayPrice = item.price + parcelRate;
-  const displayOldPrice = item.oldPrice ? item.oldPrice + parcelRate : undefined;
 
   // Find all cart entries for this menuItem
   const cartEntries = cart.filter((c) => c.menuItem.id === item.id);
@@ -44,7 +38,7 @@ export function MenuItemCard({ item, onOpenDetails, isTakeaway = false }: MenuIt
     if (cartEntries.length > 0) {
       updateQuantity(cartEntries[0].id, cartEntries[0].quantity + 1);
     } else {
-      addToCart(item, 1, [], undefined, undefined, isTakeaway);
+      addToCart(item, 1);
     }
   };
 
@@ -96,18 +90,13 @@ export function MenuItemCard({ item, onOpenDetails, isTakeaway = false }: MenuIt
           </h4>
 
           {/* Price */}
-          <div className="flex items-baseline gap-1.5 flex-wrap">
+          <div className="flex items-baseline gap-1.5">
             <span className="text-sm font-black text-foreground">
-              {formatCurrency(displayPrice)}
+              {formatCurrency(item.price)}
             </span>
-            {displayOldPrice && (
+            {item.oldPrice && (
               <span className="text-[11px] text-muted-foreground line-through font-medium">
-                {formatCurrency(displayOldPrice)}
-              </span>
-            )}
-            {isTakeaway && parcelRate > 0 && (
-              <span className="text-[9px] font-bold text-emerald-700 bg-emerald-500/10 border border-emerald-500/20 px-1.5 py-0.5 rounded">
-                incl. ₹{parcelRate} pack
+                {formatCurrency(item.oldPrice)}
               </span>
             )}
           </div>
@@ -299,20 +288,13 @@ export function MenuItemCard({ item, onOpenDetails, isTakeaway = false }: MenuIt
 
         {/* Desktop Footer: Price & Add Button */}
         <div className="mt-3.5 flex items-center justify-between pt-2.5 border-t border-border/50">
-          <div className="flex flex-col">
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-lg font-black text-foreground">
-                {formatCurrency(displayPrice)}
-              </span>
-              {displayOldPrice && (
-                <span className="text-xs text-muted-foreground line-through font-medium">
-                  {formatCurrency(displayOldPrice)}
-                </span>
-              )}
-            </div>
-            {isTakeaway && parcelRate > 0 && (
-              <span className="text-[10px] font-semibold text-emerald-700">
-                Incl. ₹{parcelRate} parcel pack
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-lg font-black text-foreground">
+              {formatCurrency(item.price)}
+            </span>
+            {item.oldPrice && (
+              <span className="text-xs text-muted-foreground line-through font-medium">
+                {formatCurrency(item.oldPrice)}
               </span>
             )}
           </div>

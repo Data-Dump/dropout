@@ -148,7 +148,7 @@ export function CartDrawer({
                 item.menuItem.categoryName,
                 item.menuItem.categoryId
               );
-              const itemParcelTotal = item.isParcel ? parcelRate * item.quantity : 0;
+              const itemParcelTotal = !isTakeaway && item.isParcel ? parcelRate * item.quantity : 0;
 
               return (
               <div key={item.id} className="pt-3.5 first:pt-0 flex items-start justify-between gap-3">
@@ -197,14 +197,9 @@ export function CartDrawer({
                     </p>
                   )}
 
-                  {/* Individual Parcel Toggle */}
-                  <div className="pt-1">
-                    {isTakeaway ? (
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border bg-emerald-500/10 border-emerald-500/30 text-emerald-700">
-                        <Package className="h-3 w-3" />
-                        <span>Takeaway Parcel (+₹{parcelRate}/pc)</span>
-                      </span>
-                    ) : (
+                  {/* Individual Parcel Toggle (Dine-in only; Takeaway uses flat checkout parcel charge) */}
+                  {!isTakeaway && (
+                    <div className="pt-1">
                       <button
                         type="button"
                         onClick={() => toggleCartItemParcel(item.id)}
@@ -219,8 +214,8 @@ export function CartDrawer({
                           {item.isParcel ? `Parcel ✓ (+₹${parcelRate}/pc)` : `Pack as Parcel (+₹${parcelRate}/pc)`}
                         </span>
                       </button>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex flex-col items-end gap-1.5 shrink-0">
@@ -228,7 +223,7 @@ export function CartDrawer({
                     <span className="font-black text-sm text-foreground block">
                       {formatCurrency(item.unitPrice * item.quantity + itemParcelTotal)}
                     </span>
-                    {item.isParcel && (
+                    {!isTakeaway && item.isParcel && (
                       <span className="text-[10px] font-semibold text-primary block">
                         +{formatCurrency(itemParcelTotal)} parcel
                       </span>
@@ -275,16 +270,22 @@ export function CartDrawer({
         {cart.length > 0 && (
           <div className="p-4 sm:p-5 border-t border-border/80 bg-background space-y-3">
             <div className="space-y-1.5 text-xs text-muted-foreground">
-              {(cartTax > 0 || cartPackingCharges > 0) && (
+              {(isTakeaway || cartTax > 0 || cartPackingCharges > 0) && (
                 <div className="flex justify-between">
                   <span>Items Subtotal</span>
                   <span className="font-semibold text-foreground">{formatCurrency(cartSubtotal)}</span>
                 </div>
               )}
-              {cartPackingCharges > 0 && (
+              {!isTakeaway && cartPackingCharges > 0 && (
                 <div className="flex justify-between text-primary font-medium">
                   <span>Packing Charges (Parcel)</span>
                   <span className="font-bold">{formatCurrency(cartPackingCharges)}</span>
+                </div>
+              )}
+              {isTakeaway && (
+                <div className="flex justify-between text-primary font-medium">
+                  <span>Flat Parcel Charge (Added at Checkout)</span>
+                  <span className="font-bold">+{formatCurrency(cartPackingCharges)}</span>
                 </div>
               )}
               {cartTax > 0 && (
@@ -294,9 +295,9 @@ export function CartDrawer({
                 </div>
               )}
               <div className="flex justify-between text-sm font-bold text-foreground pt-1.5 border-t border-border/60">
-                <span>Total Amount</span>
+                <span>{isTakeaway ? "Items Subtotal" : "Total Amount"}</span>
                 <span className="text-base text-primary font-black">
-                  {formatCurrency(cartTotal)}
+                  {formatCurrency(isTakeaway ? cartSubtotal : cartTotal)}
                 </span>
               </div>
             </div>

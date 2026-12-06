@@ -12,6 +12,7 @@ import {
   paiseToRupees,
   rupeesToPaise,
   getItemParcelChargePaise,
+  getTakeawayFlatParcelChargePaise,
   TableNumber,
 } from "@/lib/utils";
 import { MOCK_MENU_ITEMS } from "@/lib/data/mock-menu";
@@ -188,9 +189,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 3. Validate payment method
+    // 3. Validate payment method (Takeaway orders only allow Pay Online via UPI)
+    if (isTakeaway && body.paymentMethod !== "upi_online") {
+      return NextResponse.json(
+        { error: "Takeaway orders only support Pay Online via UPI." },
+        { status: 400 }
+      );
+    }
     const paymentMethod: PaymentMethod =
-      body.paymentMethod === "upi_online" ? "upi_online" : "counter";
+      isTakeaway ? "upi_online" : body.paymentMethod === "upi_online" ? "upi_online" : "counter";
 
     // 4. Duplicate submission protection via Idempotency Key
     if (idempotencyKey && supabaseAdmin) {
@@ -317,6 +324,7 @@ export async function POST(req: NextRequest) {
     // 6. Strict Zero-Trust Price & Availability Validation
     let subtotalPaise = 0;
     let packingChargesPaise = 0;
+    const takeawayItemsForParcel: Array<{ name?: string; categoryName?: string; categoryId?: string }> = [];
     const validatedItems: OrderItem[] = [];
     const dbOrderItemsToInsert: {
       menu_item_id: string | null;
@@ -463,7 +471,14 @@ export async function POST(req: NextRequest) {
       const dbCatName = Array.isArray(dbItem?.category)
         ? dbItem?.category[0]?.name
         : dbItem?.category?.name;
-      const isParcel = Boolean(rawItem.isParcel) || isTakeaway;
+      if (isTakeaway) {
+        takeawayItemsForParcel.push({
+          name: itemName,
+          categoryName: dbCatName || mockItem?.categoryName,
+          categoryId: mockItem?.categoryId,
+        });
+      }
+      const isParcel = !isTakeaway && Boolean(rawItem.isParcel);
       const parcelChargePaisePerUnit = isParcel
         ? getItemParcelChargePaise(itemName, dbCatName || mockItem?.categoryName, mockItem?.categoryId)
         : 0;
@@ -519,6 +534,9 @@ export async function POST(req: NextRequest) {
     }
 
     // 7. No GST (GST removed per cafe policy), include server-verified parcel packing charges
+    if (isTakeaway) {
+      packingChargesPaise = getTakeawayFlatParcelChargePaise(takeawayItemsForParcel);
+    }
     const taxPaise = 0;
     const totalPaise = subtotalPaise + packingChargesPaise;
 

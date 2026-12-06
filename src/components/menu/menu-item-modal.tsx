@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import Image from "next/image";
 import { MenuItem, MenuItemVariant, AddOnOption } from "@/types";
-import { formatCurrency, cn, getItemParcelChargeRupees } from "@/lib/utils";
+import { formatCurrency, cn } from "@/lib/utils";
 import {
   Dialog,
   DialogContent,
@@ -14,17 +14,16 @@ import { DietBadge } from "@/components/ui/diet-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useRestaurant } from "@/lib/store/restaurant-store";
-import { Plus, Minus, ShoppingBag, Sparkles, Check, Layers, UtensilsCrossed, CheckCircle2, Package } from "lucide-react";
+import { Plus, Minus, ShoppingBag, Sparkles, Check, Layers, UtensilsCrossed, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
 
 interface MenuItemModalProps {
   item: MenuItem | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  isTakeaway?: boolean;
 }
 
-export function MenuItemModal({ item, open, onOpenChange, isTakeaway = false }: MenuItemModalProps) {
+export function MenuItemModal({ item, open, onOpenChange }: MenuItemModalProps) {
   const { addToCart, isOrderingEnabled } = useRestaurant();
   const [quantity, setQuantity] = useState(1);
   const [selectedVariant, setSelectedVariant] = useState<MenuItemVariant | undefined>(undefined);
@@ -59,25 +58,15 @@ export function MenuItemModal({ item, open, onOpenChange, isTakeaway = false }: 
 
   const basePrice = selectedVariant ? selectedVariant.price : item.price;
   const addOnsTotal = selectedAddOns.reduce((sum, a) => sum + a.price, 0);
-  const parcelRate = isTakeaway
-    ? getItemParcelChargeRupees(item.name, item.categoryName, item.categoryId)
-    : 0;
   const unitPrice = basePrice + addOnsTotal;
-  const totalPrice = (unitPrice + parcelRate) * quantity;
+  const totalPrice = unitPrice * quantity;
 
   const handleAddToCart = () => {
     if (!isOrderingEnabled) {
       toast.error("We are wrapping up and won't be taking online orders right now.");
       return;
     }
-    addToCart(
-      item,
-      quantity,
-      selectedAddOns,
-      instructions.trim() || undefined,
-      selectedVariant,
-      isTakeaway
-    );
+    addToCart(item, quantity, selectedAddOns, instructions.trim() || undefined, selectedVariant);
     toast.success(
       `Added ${quantity}x ${item.name}${selectedVariant ? ` (${selectedVariant.name})` : ""} to order`,
       {
@@ -292,16 +281,6 @@ export function MenuItemModal({ item, open, onOpenChange, isTakeaway = false }: 
               className="w-full rounded-xl border border-input bg-background px-3.5 py-2 text-xs placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary"
             />
           </div>
-
-          {isTakeaway && parcelRate > 0 && (
-            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 flex items-center justify-between text-xs">
-              <span className="inline-flex items-center gap-1.5 font-bold text-emerald-800">
-                <Package className="h-3.5 w-3.5 text-emerald-600" />
-                <span>Takeaway Parcel Charge Included</span>
-              </span>
-              <span className="font-black text-emerald-700">+₹{parcelRate}/pc</span>
-            </div>
-          )}
         </div>
 
         {/* Modal Footer with Quantity & Add to Cart */}

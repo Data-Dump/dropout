@@ -28,6 +28,7 @@ export function CustomerMenuView({ mode = "dine_in" }: CustomerMenuViewProps) {
     cart,
     setAllCartItemsParcel,
     cartCount,
+    cartSubtotal,
     cartTotal,
     isOrderingEnabled,
   } = useRestaurant();
@@ -42,11 +43,11 @@ export function CustomerMenuView({ mode = "dine_in" }: CustomerMenuViewProps) {
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [selectedDiet, setSelectedDiet] = useState<DietType | "all">("all");
 
-  // Keep Takeaway cart items automatically marked with parcel charges; reset stale Takeaway label on Dine-In
+  // Clear any leftover per-item parcel flags on Takeaway (Takeaway uses flat checkout parcel charge)
   useEffect(() => {
     if (isTakeaway) {
-      if (cart.some((item) => !item.isParcel)) {
-        setAllCartItemsParcel(true);
+      if (cart.some((item) => item.isParcel)) {
+        setAllCartItemsParcel(false);
       }
     } else if (isTakeawayTable(selectedTable)) {
       setSelectedTable(null);
@@ -246,7 +247,6 @@ export function CustomerMenuView({ mode = "dine_in" }: CustomerMenuViewProps) {
                     <MenuItemCard
                       key={item.id}
                       item={item}
-                      isTakeaway={isTakeaway}
                       onOpenDetails={(i) => {
                         setActiveItem(i);
                         setItemModalOpen(true);
@@ -263,7 +263,6 @@ export function CustomerMenuView({ mode = "dine_in" }: CustomerMenuViewProps) {
               <MenuItemCard
                 key={item.id}
                 item={item}
-                isTakeaway={isTakeaway}
                 onOpenDetails={(i) => {
                   setActiveItem(i);
                   setItemModalOpen(true);
@@ -293,9 +292,11 @@ export function CustomerMenuView({ mode = "dine_in" }: CustomerMenuViewProps) {
               </div>
               <div className="text-left">
                 <span className="text-[10px] text-stone-400 block">
-                  {isTakeaway ? "Takeaway • Parcel Included" : selectedTable || "No table"}
+                  {isTakeaway ? "Takeaway" : selectedTable || "No table"}
                 </span>
-                <span className="font-black text-sm">{formatCurrency(cartTotal)}</span>
+                <span className="font-black text-sm">
+                  {formatCurrency(isTakeaway ? cartSubtotal : cartTotal)}
+                </span>
               </div>
             </div>
             <div className="flex items-center gap-1 text-xs font-black text-primary">
@@ -322,7 +323,6 @@ export function CustomerMenuView({ mode = "dine_in" }: CustomerMenuViewProps) {
         item={activeItem}
         open={itemModalOpen}
         onOpenChange={setItemModalOpen}
-        isTakeaway={isTakeaway}
       />
       {!isTakeaway && (
         <TableSelectorModal open={tableModalOpen} onOpenChange={setTableModalOpen} />
